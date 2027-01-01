@@ -1,0 +1,13 @@
+namespace icode
+
+pub fn greet() -> str {
+    "hello from icode (core ${core.version()})\n"
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(greet())?
+}
+
+test "greets" {
+    assert greet().starts_with("hello from icode")
+}

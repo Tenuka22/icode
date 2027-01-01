@@ -1,0 +1,8 @@
+Package {
+    name: "icode"
+    version: "0.1.0"
+    entry: "icode.main"
+    deps: [
+        Dep { name: "core" }
+    ]
+}

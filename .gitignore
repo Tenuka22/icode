@@ -1,0 +1,16 @@
+# Blood build artifacts
+.blood/
+target/
+out/
+*.exe
+*.wasm
+*.wasm.gz
+*.wasm.br
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/

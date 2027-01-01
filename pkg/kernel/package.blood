@@ -1,0 +1,11 @@
+Package {
+    name: "kernel"
+    version: "0.1.0"
+    caps: [.Process, .Stdio, .Fs, .Clock, .Random]
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "protocol" }
+        Dep { name: "ports" }
+        Dep { name: "jsonrpc", source: .Blood, caps: [.Process, .Stdio] }
+    ]
+}

@@ -1,0 +1,39 @@
+namespace ports
+
+// Service interfaces only. Modules implement these; apps wire them.
+
+pub service ModelProvider {
+    fn name() -> str
+}
+
+pub service Tool {
+    fn name() -> str
+}
+
+pub service SessionStore {
+    fn name() -> str
+}
+
+pub service SecretStore {
+    fn name() -> str
+}
+
+pub service Authentication {
+    fn name() -> str
+}
+
+pub service Runner {
+    fn name() -> str
+}
+
+pub service PermissionPolicy {
+    fn name() -> str
+}
+
+pub service ContextStrategy {
+    fn name() -> str
+}
+
+pub service AgentPlanner {
+    fn name() -> str
+}

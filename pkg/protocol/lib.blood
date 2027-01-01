@@ -1,0 +1,29 @@
+namespace protocol
+
+// Wire types shared by clients, servers, runners and modules.
+// Depends only on std and core. Keep stable.
+
+pub struct RequestId { pub value: u64 }
+
+pub enum Role {
+    User
+    Assistant
+    System
+    Tool
+}
+
+pub struct SessionId { pub value: str }
+pub struct ModuleId { pub value: str }
+
+pub enum Health {
+    Ok
+    Unhealthy
+}
+
+pub struct ModuleManifest {
+    pub name: str
+    pub version: str
+    pub port_name: str
+    pub protocol_version: u32
+    pub command: str
+}

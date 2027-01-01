@@ -1,0 +1,6 @@
+namespace echo
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("echo module ready\n")?
+    0
+}

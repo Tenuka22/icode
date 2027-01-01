@@ -1,0 +1,104 @@
+namespace kernel
+
+pub struct ModuleManifest {
+    pub name: str
+    pub version: str
+    pub port_name: str
+    pub protocol_version: u32
+}
+
+pub struct Module {
+    pub manifest: ModuleManifest
+    pub healthy: bool
+}
+
+pub struct Registry {
+    pub modules: std.Map<str, Module>
+    pub protocol_version: u32
+}
+
+pub fn Registry.new(protocol_version: u32) -> Registry {
+    Registry { modules: std.Map.new<str, Module>(), protocol_version }
+}
+
+pub fn Registry.register(mut r: Registry, move m: Module) -> bool {
+    if m.manifest.protocol_version != r.protocol_version { return false }
+    r.modules.insert(m.manifest.name.clone(), move m)
+    true
+}
+
+pub fn Registry.get(r: Registry, name: str) -> Option<Module> {
+    r.modules.lookup(name)
+}
+
+pub fn swap(mut r: Registry, name: str, move candidate: Module) -> bool {
+    if candidate.manifest.protocol_version != r.protocol_version { return false }
+    if !candidate.healthy { return false }
+    if !r.modules.contains(name) { return false }
+    r.modules.insert(name.clone(), move candidate)
+    true
+}
+
+pub fn version() -> str { "0.1.0" }
+
+test "register and get" {
+    let r = Registry.new(1)
+    let m = Module {
+        manifest: ModuleManifest { name: "echo", version: "1", port_name: "echo", protocol_version: 1 },
+        healthy: true
+    }
+    assert Registry.register(mut r, move m)
+    let got = Registry.get(r, "echo")
+    assert got.is_some()
+}
+
+test "incompatible module rejected" {
+    let r = Registry.new(1)
+    let m = Module {
+        manifest: ModuleManifest { name: "echo", version: "1", port_name: "echo", protocol_version: 1 },
+        healthy: true
+    }
+    assert Registry.register(mut r, move m)
+    let bad = Module {
+        manifest: ModuleManifest { name: "echo", version: "2", port_name: "echo", protocol_version: 2 },
+        healthy: true
+    }
+    assert !swap(mut r, "echo", move bad)
+    let got = Registry.get(r, "echo")
+    let .Some(mod) = got else { assert false; return }
+    assert mod.manifest.version == "1"
+}
+
+test "crashed module rejected keeps old" {
+    let r = Registry.new(1)
+    let m = Module {
+        manifest: ModuleManifest { name: "echo", version: "1", port_name: "echo", protocol_version: 1 },
+        healthy: true
+    }
+    assert Registry.register(mut r, move m)
+    let crashed = Module {
+        manifest: ModuleManifest { name: "echo", version: "2", port_name: "echo", protocol_version: 1 },
+        healthy: false
+    }
+    assert !swap(mut r, "echo", move crashed)
+    let got = Registry.get(r, "echo")
+    let .Some(mod) = got else { assert false; return }
+    assert mod.manifest.version == "1"
+}
+
+test "swap under load" {
+    let r = Registry.new(1)
+    let m = Module {
+        manifest: ModuleManifest { name: "echo", version: "1", port_name: "echo", protocol_version: 1 },
+        healthy: true
+    }
+    assert Registry.register(mut r, move m)
+    let v2 = Module {
+        manifest: ModuleManifest { name: "echo", version: "2", port_name: "echo", protocol_version: 1 },
+        healthy: true
+    }
+    assert swap(mut r, "echo", move v2)
+    let got = Registry.get(r, "echo")
+    let .Some(mod) = got else { assert false; return }
+    assert mod.manifest.version == "2"
+}

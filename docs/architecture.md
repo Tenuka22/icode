@@ -4,7 +4,7 @@ icode is a coding agent harness. It has a desktop app, native mobile apps (remot
 
 ## Layout
 
-- apps/: cli, desktop, mobile, web, cloud, local
+- apps/: cli, desktop, mobile, web, cloud, local, showcase (every design component, for looking at)
 - pkg/: core, protocol, ports, kernel, harness, runner, server, client, views
 - modules/: model_*, store_*, tool_*, auth_*, secrets_*
 - docs/: architecture, decisions

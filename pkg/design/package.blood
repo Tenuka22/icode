@@ -1,0 +1,14 @@
+/// The design system: tokens, themes, motion, ReIcon glyphs and every component the icode apps draw.
+/// It only draws. State stays in the app, and `design.run` is the one function that needs a window.
+Package {
+    name: "design"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.doc", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

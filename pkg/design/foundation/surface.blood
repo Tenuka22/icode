@@ -1,0 +1,114 @@
+/// What things sit on: the window's ground, flat cards and glass.
+namespace design
+
+@derive(Copy, Eq, Show)
+pub enum Material {
+    /// An opaque card.
+    Solid
+    /// See-through, for chrome over the canvas.
+    Glass
+    /// Glass dense enough to read long text on.
+    Frosted
+    /// Above the page: menus, dialogs, toasts.
+    Raised
+    /// Set into the page: wells and tracks.
+    Sunken
+}
+
+/// The style of a surface. `lift` from 0 to 1 raises it, as hovering a card does.
+///
+/// Glass is a translucent tint plus the light pkg/ui's glass quad adds: a bright rim, a sheen along
+/// the top and light caught in two corners. Blurring what lies beneath exists only on macOS, and
+/// only on overlays (`Style.frost`), so the tint alone has to keep text readable, and does.
+pub fn surface_style(t: design.Theme, m: design.Material, radius: f32, lift: f32) -> ui.Style {
+    let base = ui.Style { radius, squircle: true, border_w: size.HAIRLINE }
+    let light = ui.GlassRim { width: 0.75, glow_spread: 5.0, sheen: t.c.sheen, corner: 0.7, wash: t.c.wash * (1.0 + 2.0 * lift) }
+    match m {
+        .Solid => ui.Style {
+            bg: .Some(mix(t.c.surface, t.c.raised, lift)), border: .Some(t.c.line.scale_alpha(t.dark + 0.0))
+            shadow_blur: 10.0 + 18.0 * lift, shadow_dy: 2.0 + 8.0 * lift, shadow_alpha: t.c.shadow * (0.35 + 0.65 * lift), ..base
+        }
+        .Glass => ui.Style { bg: .Some(mix(t.c.glass, t.c.glass_dense, lift)), border: .Some(t.c.rim), glass: .Surface, glass_rim: .Some(light), ..base }
+        .Frosted => ui.Style { bg: .Some(mix(t.c.glass_dense, t.c.raised, lift)), border: .Some(mix(t.c.rim, t.c.line_strong, lift)), glass: .Surface, glass_rim: .Some(light), ..base }
+        .Raised => ui.Style {
+            bg: .Some(t.c.raised), border: .Some(t.c.line)
+            shadow_blur: 24.0, shadow_dy: 10.0, shadow_alpha: t.c.shadow * 1.6, ..base
+        }
+        .Sunken => ui.Style { bg: .Some(t.c.sunken), border: .Some(t.c.line), ..base }
+    }
+}
+
+@derive(Copy)
+pub struct SurfaceSpec {
+    pub material: design.Material = .Solid
+    pub radius: f32 = radius.L
+    pub pad: f32 = space.L
+    pub gap: f32 = space.M
+    pub w: ui.Sizing = .Fill
+    pub h: ui.Sizing = .Hug
+}
+
+/// A column of content on a material: cards, panels and wells are all this with a different spec.
+@inline
+pub fn surface<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, spec: design.SurfaceSpec, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(surface_style(t, spec.material, spec.radius, 0.0))
+    v.col(key, ui.Box { w: spec.w, h: spec.h, gap: spec.gap, pad: ui.Insets.all(spec.pad), style: st }) { mut v => body(mut v) }
+}
+
+/// What lies behind the sheet: flat sky at the top, warming through peach on the left and coral on
+/// the right toward the bottom. One mesh shaded from corner to corner, so it has no edges.
+@inline
+pub fn backdrop<Msg>(mut v: ui.View<Msg>, t: design.Theme, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(t.c.sky) })
+    v.stack("backdrop", ui.Box { w: .Fill, h: .Fill, style: st }) { mut v =>
+        let w = v.width()
+        let h = v.height()
+        horizon(mut v, t, w, h)
+        body(mut v)
+    }
+}
+
+fn sky_at(t: design.Theme, x: f32, y: f32) -> ui.Color {
+    // The warm side climbs higher than the cool one.
+    let from = 0.62 - 0.34 * x
+    let k = ui.clamp01((y - from) / (1.0 - from))
+    mix(t.c.sky, mix(t.c.peach, t.c.coral, x * x), k * k * (3.0 - 2.0 * k))
+}
+
+fn horizon<Msg>(mut v: ui.View<Msg>, t: design.Theme, w: f32, h: f32) {
+    if v.is_probe { return }
+    let across: u64 = 6
+    let down: u64 = 12
+    let hard = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    for r in 0..down {
+        for c in 0..across {
+            let (x0, x1) = (c.to_f32() / across.to_f32(), (c + 1).to_f32() / across.to_f32())
+            let (y0, y1) = (r.to_f32() / down.to_f32(), (r + 1).to_f32() / down.to_f32())
+            let (a, b, d, e) = (sky_at(t, x0, y0), sky_at(t, x1, y0), sky_at(t, x0, y1), sky_at(t, x1, y1))
+            v.tri(ui.engine.tri_inst(x0 * w, y0 * h, x1 * w, y0 * h, x0 * w, y1 * h, a, b, d, 1.0, ui.engine.NO_CLIP, hard))
+            v.tri(ui.engine.tri_inst(x1 * w, y0 * h, x1 * w, y1 * h, x0 * w, y1 * h, b, e, d, 1.0, ui.engine.NO_CLIP, hard))
+        }
+    }
+}
+
+/// A hairline between things in a column.
+pub fn divider<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str) {
+    let st = v.style(ui.Style { bg: .Some(t.c.line) })
+    v.rect(key, ui.Box { h: .Fixed(size.HAIRLINE), style: st })
+    v.decorative()
+}
+
+/// A hairline between things in a row of fixed height.
+pub fn divider_v<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str) {
+    let st = v.style(ui.Style { bg: .Some(t.c.line) })
+    v.rect(key, ui.Box { w: .Fixed(size.HAIRLINE), h: .Fill, style: st })
+    v.decorative()
+}
+
+/// A centered column no wider than `max_w`.
+@inline
+pub fn container<Msg>(mut v: ui.View<Msg>, key: str, max_w: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { justify: .Center }) { mut v =>
+        v.col("column", ui.Box { max_w, gap }) { mut v => body(mut v) }
+    }
+}

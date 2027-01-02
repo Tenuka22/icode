@@ -1,0 +1,190 @@
+/// ReIcon glyphs as native triangles, outlined in the light theme and filled in the dark one.
+namespace design
+
+/// How an icon is standing. Components animate these numbers; the drawing never changes.
+@derive(Copy)
+pub struct IconPose {
+    /// Clockwise degrees.
+    pub turn: f32 = 0.0
+    pub scale: f32 = 1.0
+    /// Points, before scaling.
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub opacity: f32 = 1.0
+}
+
+/// An icon `size` points square in `color`. Decorative: the control around it carries the label.
+pub fn icon<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, size: f32, color: ui.Color) {
+    icon_posed(mut v, t, key, which, size, color, design.IconPose {})
+}
+
+/// Like [[icon]], in a pose. The theme decides between the outline and the filled drawing, and
+/// while the theme changes both are drawn, one fading into the other.
+pub fn icon_posed<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, size: f32, color: ui.Color, pose: design.IconPose) {
+    v.stack(key, ui.Box.fixed(size, size)) { mut v =>
+        v.decorative()
+        if v.is_probe { return }
+        let strength = ui.clamp01(pose.opacity)
+        // Not a straight crossfade: at the halfway point each drawing keeps most of its weight.
+        let outline = ui.clamp01(2.0 - 2.0 * t.dark)
+        let filled = ui.clamp01(2.0 * t.dark)
+        put_mesh(mut v, icon_mesh(which, false), size, color.scale_alpha(outline * strength), pose)
+        put_mesh(mut v, icon_mesh(which, true), size, color.scale_alpha(filled * strength), pose)
+    }
+}
+
+/// One icon turning into another: `amount` 0 shows `from`, 1 shows `to`. Each turns a little and
+/// shrinks as it goes, so the change reads as one movement.
+pub fn icon_morph<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, from: design.Icon, to: design.Icon, amount: f32, size: f32, color: ui.Color) {
+    let a = ui.clamp01(amount)
+    v.stack(key, ui.Box.fixed(size, size)) { mut v =>
+        v.decorative()
+        if a < 0.996 { icon_posed(mut v, t, "from", from, size, color, design.IconPose { turn: 60.0 * a, scale: 1.0 - 0.5 * a, opacity: 1.0 - a }) }
+        if visible(a) { icon_posed(mut v, t, "to", to, size, color, design.IconPose { turn: -60.0 * (1.0 - a), scale: 0.5 + 0.5 * a, opacity: a }) }
+    }
+}
+
+/// What an icon does when something happens to it.
+@derive(Copy, Eq, Show)
+pub enum Gesture {
+    /// Swings side to side: a notification arriving.
+    Ring
+    /// Swells and settles: a choice being made.
+    Pop
+    /// Flies up and to the right, and a fresh one arrives: a prompt being sent.
+    Launch
+    /// One full turn: refreshing.
+    Turn
+}
+
+/// The pose partway through a gesture. `left` runs from 1 to 0, as [[pulse]] does.
+pub fn Gesture.pose(g: design.Gesture, left: f32, size: f32) -> design.IconPose {
+    let p = 1.0 - ui.clamp01(left)
+    if p >= 1.0 { return design.IconPose {} }
+    match g {
+        .Ring => design.IconPose { turn: 18.0 * left * std.f32.sin(p * 5.0 * motion.TAU * 0.5) }
+        .Pop => design.IconPose { scale: 1.0 + 0.28 * std.f32.sin(p * motion.TAU * 0.5) }
+        .Turn => design.IconPose { turn: 360.0 * p }
+        .Launch => {
+            // Out in the first half, back in from below in the second.
+            let out = p < 0.5
+            let q = if out { p * 2.0 } else { 2.0 - p * 2.0 }
+            let way: f32 = if out { 1.0 } else { -1.0 }
+            design.IconPose { dx: way * q * size * 0.5, dy: -way * q * size * 0.5, opacity: 1.0 - q }
+        }
+    }
+}
+
+/// An icon that plays `gesture` once each time `count` goes up.
+pub fn animated_icon<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, gesture: design.Gesture, count: u64, size: f32, color: ui.Color) {
+    let left = pulse(mut v, "${key}~g", count, tempo.EMPHASIS)
+    icon_posed(mut v, t, key, which, size, color, gesture.pose(left, size))
+}
+
+/// An icon as a small piece of artwork: the filled drawing, shaded from the cool end at its top to
+/// the warm one at its foot. For cards and empty pages, never for controls.
+pub fn icon_art<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, side: f32, pose: design.IconPose) {
+    v.stack(key, ui.Box.fixed(side, side)) { mut v =>
+        v.decorative()
+        if v.is_probe { return }
+        shade_mesh(mut v, icon_mesh(which, true), side, t.c.art_cool.scale_alpha(pose.opacity), t.c.art_core.scale_alpha(pose.opacity), pose)
+    }
+}
+
+/// The welcome artwork: four petals around a hot core, crossed by four fine rays. `bloom` from 0 to 1
+/// opens it; `turn` is in degrees.
+pub fn bloom<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, side: f32, bloom: f32, turn: f32) {
+    v.stack(key, ui.Box.fixed(side, side)) { mut v =>
+        v.decorative()
+        if v.is_probe { return }
+        let open = ui.clamp01(bloom)
+        let r = side * 0.5
+        let hard = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+        for k in 0..4u64 {
+            let ray = (45.0 + 90.0 * k.to_f32() + turn * 0.5) * motion.TAU / 360.0
+            let (rx, ry) = (std.f32.cos(ray), std.f32.sin(ray))
+            let far = r * 0.80 * open
+            let thin = r * 0.016
+            v.tri(ui.engine.tri_inst(r - ry * thin, r + rx * thin, r + rx * far, r + ry * far, r + ry * thin, r - rx * thin, t.c.art_warm, t.c.art_cool.with_alpha(0.25), t.c.art_warm, open, ui.engine.NO_CLIP, 0u32))
+        }
+        let steps: u64 = 14
+        for k in 0..4u64 {
+            let a = (90.0 * k.to_f32() + turn) * motion.TAU / 360.0
+            let (dx, dy) = (std.f32.cos(a), std.f32.sin(a))
+            // Side petals reach a little further than the upright ones.
+            let len = r * (if k % 2 == 0 { 1.0 } else { 0.80 }) * (0.45 + 0.55 * open)
+            for i in 0..steps {
+                let s0 = i.to_f32() / steps.to_f32()
+                let s1 = (i + 1).to_f32() / steps.to_f32()
+                let (w0, w1) = (petal(s0) * r * 0.40 * open, petal(s1) * r * 0.40 * open)
+                let (x0, y0, x1, y1) = (r + dx * len * s0, r + dy * len * s0, r + dx * len * s1, r + dy * len * s1)
+                let (spine0, spine1) = (petal_ink(t, s0, false), petal_ink(t, s1, false))
+                let (edge0, edge1) = (petal_ink(t, s0, true), petal_ink(t, s1, true))
+                for side_ in 0..2u64 {
+                    let q: f32 = if side_ == 0 { 1.0 } else { -1.0 }
+                    let (ax, ay) = (x0 - dy * w0 * q, y0 + dx * w0 * q)
+                    let (bx, by) = (x1 - dy * w1 * q, y1 + dx * w1 * q)
+                    v.tri(ui.engine.tri_inst(x0, y0, ax, ay, bx, by, spine0, edge0, edge1, open, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+                    v.tri(ui.engine.tri_inst(x0, y0, bx, by, x1, y1, spine0, edge1, spine1, open, ui.engine.NO_CLIP, hard))
+                }
+            }
+        }
+    }
+}
+
+/// How wide a petal is along its length: full near the base, then drawn out to a point.
+priv fn petal(s: f32) -> f32 {
+    if s <= 0.0 || s >= 1.0 { return 0.0 }
+    2.75 * std.f32.pow(s, 0.85) * std.f32.pow(1.0 - s, 2.1)
+}
+
+priv fn petal_ink(t: design.Theme, s: f32, edge: bool) -> ui.Color {
+    let hot = ui.clamp01(1.0 - s * (if edge { 4.2 } else { 2.6 }))
+    let body = mix(t.c.art_warm, t.c.art_cool, ui.clamp01(s * 1.9 + (if edge { 0.35 } else { 0.0 })))
+    mix(body, t.c.art_core, hot * hot).with_alpha(if edge { 0.72 } else { 1.0 })
+}
+
+priv fn shade_mesh<Msg>(mut v: ui.View<Msg>, mesh: view str, side: f32, top: ui.Color, foot: ui.Color, pose: design.IconPose) {
+    let at: u64 = 0
+    while at < mesh.len() {
+        let p: [f32; 6] = [0.0; 6]
+        let ink: [ui.Color; 3] = [top; 3]
+        for k in 0..3u64 {
+            let x = coord(mesh, at + 1 + k * 4)
+            let y = coord(mesh, at + 3 + k * 4)
+            p[k * 2] = side * 0.5 + x * side * pose.scale + pose.dx
+            p[k * 2 + 1] = side * 0.5 + y * side * pose.scale + pose.dy
+            ink[k] = mix(top, foot, ui.clamp01(0.42 + y * 0.9 - x * 0.45))
+        }
+        let flags = (mesh.byte(at) - 63u8).to_u32() * ui.engine.TRI_SHARP_AB
+        v.tri(ui.engine.tri_inst(p[0], p[1], p[2], p[3], p[4], p[5], ink[0], ink[1], ink[2], 1.0, ui.engine.NO_CLIP, flags))
+        at += 13
+    }
+}
+
+priv fn coord(mesh: view str, at: u64) -> f32 {
+    ((mesh.byte(at) - 63u8).to_u32() * 64u32 + (mesh.byte(at + 1) - 63u8).to_u32()).to_f32() / 4096.0 - 0.5
+}
+
+priv fn put_mesh<Msg>(mut v: ui.View<Msg>, mesh: view str, size: f32, ink: ui.Color, pose: design.IconPose) {
+    if !(ink.a > 0.002) || !(pose.scale > 0.0) { return }
+    let rad = pose.turn * motion.TAU / 360.0
+    let c = std.f32.cos(rad) * size * pose.scale
+    let s = std.f32.sin(rad) * size * pose.scale
+    let ox = size * 0.5 + pose.dx
+    let oy = size * 0.5 + pose.dy
+    let at: u64 = 0
+    while at < mesh.len() {
+        let p: [f32; 6] = [0.0; 6]
+        for k in 0..3u64 {
+            let x = coord(mesh, at + 1 + k * 4)
+            let y = coord(mesh, at + 3 + k * 4)
+            p[k * 2] = ox + x * c - y * s
+            p[k * 2 + 1] = oy + x * s + y * c
+        }
+        // The low three bits say which edges are shared; `TRI_SHARP_AB` and its two neighbors follow.
+        let flags = (mesh.byte(at) - 63u8).to_u32() * ui.engine.TRI_SHARP_AB
+        v.tri(ui.engine.tri_solid(p[0], p[1], p[2], p[3], p[4], p[5], ink, 1.0, ui.engine.NO_CLIP, flags))
+        at += 13
+    }
+}

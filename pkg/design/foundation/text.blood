@@ -1,0 +1,46 @@
+/// Type: one scale, named by role.
+namespace design
+
+@derive(Copy, Eq, Show)
+pub enum Role {
+    /// The greeting on an empty workspace.
+    Display
+    Title
+    Heading
+    Body
+    /// Controls, tabs, menu items.
+    Label
+    Caption
+    Mono
+}
+
+pub fn Role.font(r: design.Role) -> ui.Font {
+    match r {
+        // A full line box: at these sizes the natural one cuts the tails off g and y on Windows.
+        .Display => ui.Font { line_height: 54.0, trim_line_height: false, ..ui.Font.sized(42.0, ui.FACE_SEMIBOLD) }
+        .Title => ui.Font { line_height: 27.0, trim_line_height: false, ..ui.Font.sized(20.0, ui.FACE_SEMIBOLD) }
+        .Heading => ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+        .Body => ui.Font { line_height: 21.0, ..ui.Font.sized(14.0, ui.FACE_REGULAR) }
+        .Label => ui.Font.sized(13.5, ui.FACE_MEDIUM)
+        .Caption => ui.Font.sized(12.0, ui.FACE_REGULAR)
+        .Mono => ui.Font.sized(12.5, ui.FACE_MONO)
+    }
+}
+
+/// Text in a role and color, as wide as its words. Wraps when its container is narrower.
+pub fn text<Msg>(mut v: ui.View<Msg>, key: str, words: str, role: design.Role, color: ui.Color) {
+    let st = v.style(ui.Style { font: role.font(), color: .Some(color) })
+    v.text(key, words, st)
+}
+
+/// Text that fills the width it is given, for labels that align inside a control.
+pub fn text_fill<Msg>(mut v: ui.View<Msg>, key: str, words: str, role: design.Role, color: ui.Color, align: ui.TextAlign) {
+    let st = v.style(ui.Style { font: ui.Font { align, ..role.font() }, color: .Some(color) })
+    v.text_box(key, words, .Fill, .Hug, st)
+}
+
+/// Text screen readers can jump to.
+pub fn heading<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str, role: design.Role) {
+    text(mut v, key, words, role, t.c.ink)
+    v.describe_heading()
+}

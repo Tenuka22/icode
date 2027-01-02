@@ -1,0 +1,63 @@
+/// The app's side navigation, which folds down to a rail of icons.
+namespace design
+
+@derive(Copy)
+pub struct SideItemSpec {
+    pub selected: bool = false
+    /// A count at the far end; 0 shows none.
+    pub badge: u64 = 0
+    /// How far folded the sidebar is: 1 open, 0 a rail. [[sidebar]] hands this to its body.
+    pub open: f32 = 1.0
+}
+
+/// A column of the sheet that springs between its full width and a rail. `body` gets how open it is, to
+/// pass on to its items.
+@inline
+pub fn sidebar<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, expanded: bool, body: |mut ui.View<Msg>, move f32| -> ()) {
+    let open = on_off(mut v, "${key}~open", expanded, tempo.PANEL)
+    let st = v.style(ui.Style { bg: .Some(t.c.side) })
+    let w = size.SIDEBAR_RAIL + (size.SIDEBAR - size.SIDEBAR_RAIL) * open
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fill, gap: 2.0, pad: ui.Insets.all(space.L), style: st }) { mut v => body(mut v, move open) }
+}
+
+/// The pill behind whichever item is selected. Every row of one list shares `tag`, so selecting
+/// another makes the pill travel there instead of blinking out and in. It sets no transition of its
+/// own: that would also animate its color, and leave it behind when the theme changes.
+fn pill<Msg>(mut v: ui.View<Msg>, tag: str, color: ui.Color, border: ui.Color, r: f32, shadow: f32) {
+    let st = v.style(ui.Style { bg: .Some(color), border: .Some(border), border_w: size.HAIRLINE, radius: r, shadow_blur: 14.0, shadow_dy: 2.0, shadow_alpha: shadow })
+    v.rect("pill", ui.Box { w: .Fill, h: .Fill, style: st })
+    v.shared(tag)
+    v.decorative()
+}
+
+/// A place to go. Selecting it slides the pill here, and its icon swells as the pill arrives.
+pub fn sidebar_item<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, label: str, spec: design.SideItemSpec, move msg: Msg) {
+    let on = on_off(mut v, "${key}~on", spec.selected, tempo.PANEL)
+    let open = ui.clamp01(spec.open)
+    pressable(mut v, t, key, label, design.PressSpec { w: .Fill, h: .Fixed(42.0), pad: ui.Insets.zero(), give: false, look: ui.Style { radius: t.c.corner(42.0) } }, move msg) { mut v, move f =>
+        v.stack("in", ui.Box { h: .Fill }) { mut v =>
+            if spec.selected { pill(mut v, "sidebar-pill", mix(t.c.surface, t.c.raised, t.dark), ui.Color.clear(), t.c.corner(42.0), t.c.shadow * 0.7) }
+            v.row("line", ui.Box { h: .Fill, align: .Center, gap: space.M, pad: ui.Insets { left: 12.0, top: 0.0, right: space.M, bottom: 0.0 } }) { mut v =>
+                icon_posed(mut v, t, "icon", which, size.ICON_M + 2.0, mix(mix(t.c.faint, t.c.ink, f.hover), t.c.ink, on), design.IconPose { scale: 1.0 + 0.18 * swell(on) + 0.05 * f.hover - 0.08 * f.press })
+                if open > 0.35 {
+                    let words = v.style(ui.Style { opacity: ui.clamp01((open - 0.35) / 0.65) })
+                    v.row("words", ui.Box { align: .Center, style: words }) { mut v =>
+                        text(mut v, "label", label, .Label, mix(t.c.soft, t.c.ink, std.num.max<f32>(on, f.hover)))
+                        v.decorative()
+                        v.space()
+                        if spec.badge > 0 { count(mut v, t, "badge", spec.badge) }
+                    }
+                }
+            }
+        }
+    }
+    v.describe(if spec.selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// A small title over a group of sidebar items. Fades away on the rail.
+pub fn sidebar_label<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str, open: f32) {
+    let st = v.style(ui.Style { opacity: ui.clamp01(open * 2.0 - 1.0) })
+    v.row(key, ui.Box { h: .Fixed(28.0), align: .End, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: space.XS }, style: st }) { mut v =>
+        if open > 0.5 { text(mut v, "t", words, .Caption, t.c.faint) }
+    }
+}

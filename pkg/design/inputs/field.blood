@@ -1,0 +1,265 @@
+/// Places to type: text and search fields, a multi-line area, and the label and note around them.
+namespace design
+
+@derive(Copy)
+pub struct FieldSpec {
+    pub icon: Option<design.Icon> = .None
+    pub size: design.ControlSize = .M
+    /// `Error` outlines the field, `Loading` and `Success` show a glyph at its end.
+    pub status: design.Status = .Idle
+    pub disabled: bool = false
+}
+
+/// A field's box: sunken, with an edge that turns to the accent while it has the keyboard.
+fn field_look(t: design.Theme, f: design.Feel, bad: f32, r: f32) -> ui.Style {
+    let edge = mix(mix(t.c.line, t.c.line_strong, f.hover), t.c.soft, f.focus)
+    ui.Style {
+        bg: .Some(mix(t.c.surface, t.c.raised, f.focus)), border: .Some(mix(edge, t.c.danger, bad * (1.0 - 0.3 * f.focus)))
+        border_w: 1.0 + 0.5 * f.focus, radius: r, squircle: true
+    }
+}
+
+/// The bare editable text, with no box: what every field here puts inside its own.
+@inline
+pub fn plain_field<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: str, role: design.Role, h: f32, send: |move str| -> Msg) {
+    // An empty field shows its label as a hint, in the same style, so the color has to change here.
+    let st = v.style(ui.Style {
+        font: role.font(), color: .Some(if value.is_empty() { t.c.faint } else { t.c.ink }), caret_ink: .Some(t.c.art_core)
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero()
+    })
+    v.field(key, label, value, ui.FieldSpec { h: .Fixed(h), style: st }, |move s| send(move s))
+}
+
+/// One line of text. `label` is its name for screen readers and its hint while empty; put a visible
+/// name over it with [[input_group]]. Selection, undo, copy and paste are pkg/ui's own.
+@inline
+pub fn text_input<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: str, spec: design.FieldSpec, send: |move str| -> Msg) {
+    let id = v.scope_id().child(key).child("field")
+    let f = feel_of(mut v, t, key, id, !spec.disabled)
+    let m = status_mix(mut v, key, spec.status)
+    let h = spec.size.height()
+    let st = v.style(ui.Style { opacity: if spec.disabled { 0.42 } else { 1.0 }, ..field_look(t, f, m.bad, t.c.corner(h)) })
+    v.row(key, ui.Box { h: .Fixed(h), align: .Center, gap: space.S, pad: ui.Insets.xy(space.M, 0.0), style: st }) { mut v =>
+        if spec.icon is .Some(i) { icon(mut v, t, "icon", i, spec.size.icon(), mix(t.c.faint, t.c.accent, f.focus)) }
+        if spec.disabled {
+            text_fill(mut v, "field", if value.is_empty() { label } else { value }, .Body, t.c.soft, .Left)
+            v.describe(ui.DISABLED, "")
+        } else {
+            plain_field(mut v, t, "field", label, value, .Body, h - 8.0, send)
+        }
+        if visible(m.cover()) { status_glyph(mut v, t, "status", m, spec.size.icon(), t.c.accent, t.c.ok, t.c.danger) }
+    }
+}
+
+/// A search field. The glass swings and lights up as it takes the keyboard, and a clear button
+/// grows in once there is something to clear.
+@inline
+pub fn search_input<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: str, move on_clear: Msg, send: |move str| -> Msg) {
+    let id = v.scope_id().child(key).child("field")
+    let f = feel_of(mut v, t, key, id, true)
+    let full = on_off(mut v, "${key}~full", !value.is_empty(), tempo.STATE)
+    let st = v.style(field_look(t, f, 0.0, t.c.corner(size.CONTROL_M + 4.0)))
+    v.row(key, ui.Box { h: .Fixed(size.CONTROL_M + 4.0), align: .Center, gap: space.S, pad: ui.Insets { left: space.M, top: 0.0, right: 5.0, bottom: 0.0 }, style: st }) { mut v =>
+        icon_posed(mut v, t, "icon", .Search, size.ICON_M, mix(t.c.faint, t.c.accent, f.focus), design.IconPose { turn: -14.0 * swell(f.focus) - 8.0 * f.focus, scale: 1.0 + 0.1 * f.focus })
+        plain_field(mut v, t, "field", label, value, .Body, size.CONTROL_M - 8.0, send)
+        if visible(full) {
+            let grow = v.style(ui.Style { opacity: full, scale: 0.6 + 0.4 * full })
+            v.row("end", ui.Box { w: .Hug, style: grow }) { mut v =>
+                pressable(mut v, t, "clear", "Clear search", design.PressSpec { w: .Fixed(26.0), h: .Fixed(26.0), pad: ui.Insets.zero(), justify: .Center, look: ui.Style { corners: .Capsule } }, move on_clear) { mut v, move p =>
+                    icon_posed(mut v, t, "x", .Close, size.ICON_S, t.c.soft, design.IconPose { turn: 90.0 * (1.0 - full) + 90.0 * p.press })
+                }
+            }
+        }
+    }
+}
+
+/// 0 at both ends and 1 halfway: a nudge on the way from one state to another.
+pub fn swell(amount: f32) -> f32 { std.f32.sin(ui.clamp01(amount) * motion.TAU * 0.5) }
+
+/// A visible name over a field and a note under it. An error note slides in and is announced.
+@inline
+pub fn input_group<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, note: str, bad: bool, body: |mut ui.View<Msg>| -> ()) {
+    let wrong = on_off(mut v, "${key}~bad", bad, tempo.STATE)
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        text(mut v, "label", label, .Label, t.c.ink)
+        body(mut v)
+        if !note.is_empty() {
+            v.row("note", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                if visible(wrong) { icon_posed(mut v, t, "mark", .Alert, size.ICON_S, t.c.danger, design.IconPose { scale: wrong, opacity: wrong }) }
+                text(mut v, "text", note, .Caption, mix(t.c.faint, t.c.danger, wrong))
+                v.describe_live_polite()
+            }
+        }
+    }
+}
+
+/// What a [[text_area]] holds: the text and where the caret is, in bytes.
+pub struct Draft { pub text: str = "", pub caret: u64 = 0 }
+
+/// One change to a [[Draft]]. The area works out the offsets; the app only has to [[Draft.apply]] it.
+pub enum DraftEdit {
+    Place { caret: u64 }
+    Replace { from: u64, to: u64, text: str }
+}
+
+pub fn Draft.of(move words: str) -> design.Draft {
+    let caret = words.len()
+    design.Draft { text: move words, caret }
+}
+
+pub fn Draft.apply(mut d: design.Draft, move e: design.DraftEdit) {
+    let n = d.text.len()
+    match move e {
+        .Place { caret } => d.caret = d.text.floor_char_boundary(std.num.min(caret, n))
+        .Replace { from, to, text } => {
+            let a = d.text.floor_char_boundary(std.num.min(from, n))
+            let b = d.text.floor_char_boundary(std.num.min(std.num.max(to, a), n))
+            let out = d.text[0..a].clone()
+            out.push(text)
+            let caret = out.len()
+            out.push(d.text[b..n])
+            d.text = move out
+            d.caret = caret
+        }
+    }
+}
+
+@derive(Copy)
+struct Line { from: u64, to: u64 }
+
+/// Where each line starts and ends at `width`, breaking after spaces and at newlines. A word too
+/// long for a line of its own is cut where it has to be.
+fn break_lines<Msg>(mut v: ui.View<Msg>, words: str, font: ui.Font, width: f32) -> Vec<design.Line> {
+    let out: Vec<design.Line> = []
+    let n = words.len()
+    let from: u64 = 0
+    let fit: u64 = 0
+    let at: u64 = 0
+    while at < n {
+        let c = std.text.decode_char(words, at)
+        let next = at + c.len
+        if c.c == '\n' {
+            out.push(design.Line { from, to: at })
+            from = next
+            fit = next
+        } else if c.c == ' ' {
+            fit = next
+        } else if next - from > 1 && v.measure_text(words[from..next], font) > width {
+            let cut = if fit > from { fit } else { at }
+            out.push(design.Line { from, to: cut })
+            from = cut
+            fit = cut
+        }
+        at = next
+    }
+    out.push(design.Line { from, to: n })
+    out
+}
+
+fn line_of(lines: [design.Line], caret: u64) -> u64 {
+    let i = lines.len() - 1
+    while i > 0 && caret < lines[i].from { i -= 1 }
+    i
+}
+
+/// Trailing spaces have no width on their own, so measure them up against something.
+fn x_of<Msg>(mut v: ui.View<Msg>, words: str, from: u64, to: u64, font: ui.Font) -> f32 {
+    if to <= from { return 0.0 }
+    v.measure_text("${words[from..to]}|", font) - v.measure_text("|", font)
+}
+
+/// A place the caret can go.
+@derive(Copy)
+struct Stop { row: u64, at: u64, x: f32 }
+
+fn caret_stops<Msg>(mut v: ui.View<Msg>, words: str, lines: [design.Line], font: ui.Font) -> Vec<design.Stop> {
+    let out: Vec<design.Stop> = []
+    for row in 0..lines.len() {
+        let l = lines[row]
+        let at = l.from
+        while true {
+            out.push(design.Stop { row, at, x: x_of(mut v, words, l.from, at, font) })
+            if at >= l.to { break }
+            at = ui.doc.boundary(words, at + 1, .After)
+        }
+    }
+    out
+}
+
+fn nearest(stops: [design.Stop], row: u64, x: f32) -> u64 {
+    let best: u64 = 0
+    let gap: f32 = 1.0e9
+    for s in stops {
+        if s.row == row && (s.x - x).abs() < gap {
+            best = s.at
+            gap = (s.x - x).abs()
+        }
+    }
+    best
+}
+
+@derive(Copy)
+pub struct AreaSpec { pub width: f32, pub rows: u64 = 4, pub disabled: bool = false, pub invalid: bool = false }
+
+/// Several lines of text, as tall as `rows` and then as tall as what is in it. Typing, Enter,
+/// Backspace, Delete, the arrows, Home, End and clicking all work.
+///
+/// pkg/ui has no desktop multi-line field that edits by itself, so this is built on its raw input
+/// and has no selection, undo or clipboard. Use [[text_input]] where one line is enough.
+@inline
+pub fn text_area<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, d: design.Draft, spec: design.AreaSpec, send: |move design.DraftEdit| -> Msg) {
+    let id = v.scope_id().child(key)
+    let f = feel_of(mut v, t, key, id, !spec.disabled)
+    let bad = on_off(mut v, "${key}~bad", spec.invalid, tempo.STATE)
+    let font = Role.Body.font()
+    let pitch: f32 = 21.0
+    let lines = break_lines(mut v, d.text, font, spec.width - 2.0 * space.M)
+    let here = line_of(lines, d.caret)
+    let caret_x = x_of(mut v, d.text, lines[here].from, d.caret, font)
+    let rows = std.num.max(spec.rows, lines.len()).to_f32()
+    let st = v.style(ui.Style { opacity: if spec.disabled { 0.42 } else { 1.0 }, ..field_look(t, f, bad, radius.M) })
+    v.col(key, ui.Box { w: .Fixed(spec.width), h: .Fixed(rows * pitch + 2.0 * space.S), pad: ui.Insets.xy(space.M, space.S), style: st }) { mut v =>
+        if f.focus > 0.5 {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(space.M + caret_x, space.S + here.to_f32() * pitch + 2.0, 1.5, pitch - 4.0), fill: t.c.art_core })
+        }
+        let ink = v.style(ui.Style { font: Role.Body.font(), color: .Some(t.c.ink), skip_text_measure: true })
+        if d.text.is_empty() { text(mut v, "hint", label, .Body, t.c.faint) }
+        for i in 0..lines.len() {
+            if !d.text.is_empty() {
+                v.row_ix(i, ui.Box { h: .Fixed(pitch), align: .Center }) { mut v => v.text_box("t", d.text[lines[i].from..lines[i].to], .Fill, .Fixed(pitch), ink) }
+            }
+        }
+    }
+    v.describe_click_label(label)
+    if spec.disabled {
+        v.describe(ui.DISABLED, "")
+        return
+    }
+    // Input is answered from inside a probing draw, so only that one needs to know every stop.
+    let stops = if v.is_probe { caret_stops(mut v, d.text, lines, font) } else { [] }
+    v.on_input { move e =>
+        let n = d.text.len()
+        let to: Option<design.DraftEdit> = match e.kind {
+            .Down { button: .Left, .. } => {
+                let row = std.num.min(ui.nonneg_f32((e.y - space.S) / pitch).to_u64(), lines.len() - 1)
+                .Some(.Place { caret: nearest(stops, row, e.x - space.M) })
+            }
+            .Text { text } => .Some(.Replace { from: d.caret, to: d.caret, text: text.clone() })
+            .Key { key, .. } if !e.mods.cmd && !e.mods.ctrl => match key {
+                .Space => .Some(.Replace { from: d.caret, to: d.caret, text: " " })
+                .Enter => .Some(.Replace { from: d.caret, to: d.caret, text: "\n" })
+                .Backspace => if d.caret > 0 { .Some(.Replace { from: ui.doc.boundary(d.text, d.caret - 1, .Before), to: d.caret, text: "" }) } else { .None }
+                .Delete => if d.caret < n { .Some(.Replace { from: d.caret, to: ui.doc.boundary(d.text, d.caret + 1, .After), text: "" }) } else { .None }
+                .Left => if d.caret > 0 { .Some(.Place { caret: ui.doc.boundary(d.text, d.caret - 1, .Before) }) } else { .None }
+                .Right => if d.caret < n { .Some(.Place { caret: ui.doc.boundary(d.text, d.caret + 1, .After) }) } else { .None }
+                .Up => .Some(.Place { caret: if here == 0 { 0 } else { nearest(stops, here - 1, caret_x) } })
+                .Down => .Some(.Place { caret: if here + 1 == lines.len() { n } else { nearest(stops, here + 1, caret_x) } })
+                .Home => .Some(.Place { caret: lines[here].from })
+                .End => .Some(.Place { caret: lines[here].to })
+                _ => .None
+            }
+            _ => .None
+        }
+        match move to { .Some(edit) => .Send(send(move edit)), .None => .Pass }
+    }
+}

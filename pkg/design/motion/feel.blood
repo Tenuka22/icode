@@ -1,0 +1,73 @@
+/// The states a control can be in and how it moves between them.
+namespace design
+
+/// How the pointer and keyboard meet a control.
+@derive(Copy, Eq, Show)
+pub enum Pose { Rest, Hover, Focus, Pressed }
+
+/// Where an operation a control started has got to.
+@derive(Copy, Eq, Show)
+pub enum Status { Idle, Loading, Success, Error }
+
+/// A control's pose as moving numbers from 0 to 1. Styles scale by them, so a pointer that
+/// leaves halfway through turns the same motion around.
+@derive(Copy)
+pub struct Feel { pub hover: f32 = 0.0, pub press: f32 = 0.0, pub focus: f32 = 0.0 }
+
+/// The feel of the control about to be declared as `key` in the open container.
+/// A control that is not `enabled` stays at rest.
+pub fn feel<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, enabled: bool) -> design.Feel {
+    let id = v.scope_id().child(key)
+    feel_of(mut v, t, key, id, enabled)
+}
+
+/// Like [[feel]] for a control whose input lands on another node, such as the field in a search box.
+pub fn feel_of<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, id: ui.Id, enabled: bool) -> design.Feel {
+    let over = v.hover_within(id)
+    let (hover, press, focus) = match t.pose {
+        .Some(p) => (p is .Hover | .Pressed, p is .Pressed, p is .Focus)
+        .None => (over, over && t.env.pressed == id, t.env.focused == id)
+    }
+    design.Feel {
+        hover: on_off(mut v, "${key}~h", enabled && hover, tempo.FEEDBACK)
+        press: on_off(mut v, "${key}~p", enabled && press, tempo.PRESS)
+        focus: on_off(mut v, "${key}~f", enabled && focus, tempo.STATE)
+    }
+}
+
+/// How pressed-in a control is drawn.
+pub fn Feel.scale(f: design.Feel) -> f32 { 1.0 - (1.0 - tempo.PRESS_SCALE) * f.press }
+
+/// `base` with the theme's hover and press veils laid over it. Works on clear and opaque alike.
+pub fn Feel.over(f: design.Feel, t: design.Theme, base: ui.Color) -> ui.Color {
+    veil(veil(base, t.c.hover, ui.clamp01(f.hover)), t.c.press, ui.clamp01(f.press))
+}
+
+/// `top` at `amount`, composited over `base`, as one color.
+priv fn veil(base: ui.Color, top: ui.Color, amount: f32) -> ui.Color {
+    let a = top.a * amount
+    if !(a > 0.0) { return base }
+    let out = a + base.a * (1.0 - a)
+    let under = base.a * (1.0 - a)
+    ui.Color {
+        r: (top.r * a + base.r * under) / out
+        g: (top.g * a + base.g * under) / out
+        b: (top.b * a + base.b * under) / out
+        a: out
+    }
+}
+
+/// 0 or 1, and the way between.
+pub fn on_off<Msg>(mut v: ui.View<Msg>, name: str, on: bool, token: motion.Token) -> f32 {
+    v.spring(name, if on { 1.0 } else { 0.0 }, token)
+}
+
+/// 1 when `count` goes up, running down to 0: for what happens once, like a bell ringing. Rests
+/// at 0 on the first frame, so nothing fires just because a screen opened.
+pub fn pulse<Msg>(mut v: ui.View<Msg>, name: str, count: u64, token: motion.Token) -> f32 {
+    let goal = (count % 65536).to_f32()
+    ui.clamp01(goal - v.spring(name, goal, token))
+}
+
+/// Whether something that is on its way out still has to be drawn.
+pub fn visible(amount: f32) -> bool { amount > 0.004 }

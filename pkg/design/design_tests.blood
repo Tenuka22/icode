@@ -1,0 +1,187 @@
+namespace design.tests
+
+@derive(Copy, Eq, Show)
+enum Msg { Press, Away, Pick(u64), Level(f32) }
+
+struct Case {
+    env: design.Env = design.Env { mode: .Light }
+    spec: design.ButtonSpec = design.ButtonSpec {}
+    open: bool = false
+    level: f32 = 0.5
+    draft: design.Draft
+    presses: u64 = 0
+    away: u64 = 0
+    picked: Option<u64> = .None
+}
+
+fn case() -> Case { Case { draft: design.Draft.of("one two") } }
+
+fn draw(s: Case, mut v: ui.View<Msg>) {
+    let t = design.theme(mut v, s.env)
+    v.col("root", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        design.button(mut v, t, "go", "Save changes", s.spec, .Press)
+        design.slider(mut v, t, "level", "Level", s.level, design.SliderSpec { step: 0.1 }) { x => .Level(x) }
+        v.col("anchor", ui.Box { w: .Fixed(200.0) }) { mut v =>
+            v.rect("a", ui.Box { h: .Fixed(20.0) })
+            design.dropdown_menu(mut v, t, "menu", s.open, .Below, 200.0, [design.MenuItem { label: "One" }, design.MenuItem { label: "Two", disabled: true }]) { i => .Pick(i) }
+        }
+    }
+    design.modal(mut v, t, "modal", false, 300.0, .Away) { mut v => v.label("never") }
+}
+
+fn on(mut s: Case, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match m {
+        .Press => s.presses += 1
+        .Away => s.away += 1
+        .Pick(i) => s.picked = .Some(i)
+        .Level(x) => s.level = x
+    }
+    move cmds
+}
+
+fn step(s: Case, mut w: ui.Scene<Msg>) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+fn settle(mut s: Case, mut w: ui.Scene<Msg>, from_ms: u64, to_ms: u64) {
+    let at = from_ms
+    while at <= to_ms {
+        w.input_with(mut s, .Tick { now_ns: at * 1_000_000 }, draw, on)
+        step(s, mut w)
+        at += 16
+    }
+}
+
+fn go() -> ui.Id { ui.key("root").child("go") }
+
+test "a button sends once, and not while loading or disabled" {
+    let s = case()
+    let w = ui.Scene.open<Msg>(64, 600.0, 400.0)
+    step(s, mut w)
+    w.input_with(mut s, .Activate { id: go() }, draw, on)
+    assert s.presses == 1
+    s.spec = design.ButtonSpec { status: .Loading }
+    step(s, mut w)
+    w.input_with(mut s, .Activate { id: go() }, draw, on)
+    s.spec = design.ButtonSpec { disabled: true }
+    step(s, mut w)
+    w.input_with(mut s, .Activate { id: go() }, draw, on)
+    assert s.presses == 1
+}
+
+test "a button keeps its width through loading, success and error" {
+    let s = case()
+    let w = ui.Scene.open<Msg>(64, 600.0, 400.0)
+    settle(mut s, mut w, 100, 200)
+    let .Some(rest) = w.rect_of(go()) else { assert false; return }
+    let at: u64 = 200
+    let all: [design.Status; 3] = [.Loading, .Success, .Error]
+    for status in all {
+        s.spec = design.ButtonSpec { status }
+        settle(mut s, mut w, at, at + 120)
+        let .Some(now) = w.rect_of(go()) else { assert false; return }
+        assert (now.w - rest.w).abs() < 0.01
+        at += 120
+    }
+}
+
+test "arrow keys move a focused slider by its step and stop at the ends" {
+    let s = case()
+    let w = ui.Scene.open<Msg>(64, 600.0, 400.0)
+    step(s, mut w)
+    w.input_with(mut s, .Focus { id: ui.key("root").child("level") }, draw, on)
+    step(s, mut w)
+    w.input_with(mut s, .Key { key: .Right }, draw, on)
+    assert (s.level - 0.6).abs() < 0.001
+    step(s, mut w)
+    w.input_with(mut s, .Key { key: .End }, draw, on)
+    step(s, mut w)
+    w.input_with(mut s, .Key { key: .Right }, draw, on)
+    assert s.level == 1.0
+}
+
+test "a menu is absent while closed, animates both ways, and ignores disabled items" {
+    let s = case()
+    let w = ui.Scene.open<Msg>(64, 600.0, 400.0)
+    let panel = ui.key("root").child("anchor").child("menu").child("line").child("panel")
+    settle(mut s, mut w, 100, 200)
+    assert w.rect_of(panel) is .None
+    s.open = true
+    settle(mut s, mut w, 216, 900)
+    assert w.rect_of(panel) is .Some(_)
+    w.input_with(mut s, .Activate { id: panel.child("i1") }, draw, on)
+    assert s.picked is .None
+    w.input_with(mut s, .Activate { id: panel.child("i0") }, draw, on)
+    assert s.picked == .Some(0)
+    s.open = false
+    settle(mut s, mut w, 916, 932)
+    assert w.rect_of(panel) is .Some(_)
+    settle(mut s, mut w, 948, 2200)
+    assert w.rect_of(panel) is .None
+}
+
+test "reduced motion opens a menu without an animation" {
+    let s = case()
+    let w = ui.Scene.open<Msg>(64, 600.0, 400.0)
+    w.prefer(.Reduced)
+    settle(mut s, mut w, 100, 116)
+    s.open = true
+    settle(mut s, mut w, 132, 132)
+    let .Some(r) = w.rect_of(ui.key("root").child("anchor").child("menu").child("line").child("panel")) else { assert false; return }
+    assert (r.w - 200.0).abs() < 0.01
+}
+
+fn channel(x: f32) -> f32 { ui.clamp01(x) }
+fn light(c: ui.Color) -> f32 { 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b) }
+fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let (x, y) = (light(a), light(b))
+    if x > y { (x + 0.05) / (y + 0.05) } else { (y + 0.05) / (x + 0.05) }
+}
+
+test "text passes 4.5 to 1 on what it is drawn on, in both themes" {
+    for c in [design.Palette.light(), design.Palette.dark()] {
+        for ink in [c.ink, c.soft, c.faint, c.ok, c.warn, c.danger] {
+            assert contrast(ink, c.canvas) >= 4.5
+            assert contrast(ink, c.surface) >= 4.5
+        }
+        assert contrast(c.on_primary, c.primary) >= 4.5
+        assert contrast(c.on_accent, c.accent) >= 4.5
+        assert contrast(c.on_fill, c.ok_fill) >= 4.5
+        assert contrast(c.on_fill, c.danger_fill) >= 4.5
+        assert contrast(c.on_slate, c.slate) >= 4.5
+    }
+}
+
+test "every icon has both drawings, whole and small enough for one window to hold many" {
+    for i in 0..design.ICON_COUNT {
+        for filled in [false, true] {
+            let mesh = design.icon_mesh(design.Icon.at(i), filled)
+            assert mesh.len() > 0 && mesh.len() % 13 == 0
+            assert mesh.len() / 13 <= 200
+        }
+    }
+}
+
+test "a draft edits around whole characters" {
+    let d = design.Draft.of("né")
+    d.apply(.Replace { from: 1, to: 3, text: "o!" })
+    assert d.text == "no!" && d.caret == 3
+    d.apply(.Place { caret: 99 })
+    assert d.caret == 3
+    d = design.Draft.of("né")
+    d.apply(.Place { caret: 2 })
+    assert d.caret == 1
+}
+
+test "a split stays inside its limits" {
+    let s = design.Split { width: 200.0, min: 160.0, max: 300.0 }
+    s.apply(.Grab)
+    s.apply(.Drag { dx: 500.0 })
+    assert s.width == 300.0
+    s.apply(.Drag { dx: -10.0 })
+    assert s.width == 190.0
+    s.apply(.Nudge { dx: -90.0 })
+    assert s.width == 160.0
+}

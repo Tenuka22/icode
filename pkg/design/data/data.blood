@@ -1,0 +1,136 @@
+/// Showing things: people, labels, lists, tables and figures.
+namespace design
+
+/// A person as their initials on a tinted disc. The tint comes from the name, so it stays put.
+pub fn avatar<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, name: str, side: f32) {
+    let tint = mix(t.c.art_cool, t.c.art_warm, (name.len() % 5).to_f32() / 4.0)
+    let st = v.style(ui.Style { bg: .Some(mix(t.c.surface, tint, 0.62)), border: .Some(t.c.surface), border_w: 1.5, corners: .Circle })
+    v.row(key, ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: st }) { mut v =>
+        let ink = v.style(ui.Style { font: ui.Font.sized(side * 0.38, ui.FACE_SEMIBOLD), color: .Some(t.c.ink) })
+        v.text("i", initials(name), ink)
+        v.decorative()
+    }
+    v.describe_image(name)
+}
+
+/// The first letter of up to two words.
+pub fn initials(name: str) -> str {
+    let out = ""
+    let start = true
+    let taken: u64 = 0
+    for c in name.chars() {
+        if c == ' ' { start = true } else if start && taken < 2 {
+            out.push_char(c)
+            start = false
+            taken += 1
+        }
+    }
+    out
+}
+
+/// People side by side, the first `most` of them and then how many more.
+pub fn avatar_group<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, names: [str], most: u64, side: f32) {
+    v.row(key, ui.Box { w: .Hug, gap: space.XS, align: .Center }) { mut v =>
+        for i in 0..std.num.min(names.len(), most) { avatar(mut v, t, "a${i}", names[i], side) }
+        if names.len() > most { text(mut v, "more", "+${names.len() - most}", .Caption, t.c.soft) }
+    }
+}
+
+/// A count or one short word.
+pub fn badge<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str, tone: design.Tone) {
+    let st = v.style(ui.Style { bg: .Some(t.wash(tone)), corners: .Capsule })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), min_w: 20.0, align: .Center, justify: .Center, pad: ui.Insets.xy(7.0, 0.0), style: st }) { mut v =>
+        let ink = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD), color: .Some(t.tone(tone)) })
+        v.text("t", words, ink)
+    }
+}
+
+/// How many are waiting, as light text on an ink disc.
+pub fn count<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, n: u64) {
+    let st = v.style(ui.Style { bg: .Some(t.c.primary), corners: .Capsule })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(22.0), min_w: 22.0, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: st }) { mut v =>
+        let ink = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD), color: .Some(t.c.on_primary) })
+        v.text("t", "${n}", ink)
+    }
+}
+
+/// A label on something, with a dot in its tone.
+pub fn tag<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str, tone: design.Tone) {
+    let st = v.style(ui.Style { bg: .Some(t.c.surface), border: .Some(t.c.line), border_w: size.HAIRLINE, radius: radius.S })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(space.S, 0.0), style: st }) { mut v =>
+        let dot = v.style(ui.Style { bg: .Some(t.tone(tone)), corners: .Circle })
+        v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot })
+        text(mut v, "t", words, .Caption, t.c.ink)
+    }
+}
+
+/// A tag that can be taken off, such as a filter or an attached file.
+pub fn removable_tag<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, words: str, move on_remove: Msg) {
+    let st = v.style(ui.Style { bg: .Some(t.c.surface), border: .Some(t.c.line), border_w: size.HAIRLINE, radius: radius.S + 2.0, fade_enter: true, fade_exit: true })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(size.CONTROL_S), align: .Center, gap: 6.0, pad: ui.Insets { left: space.S, top: 0.0, right: 3.0, bottom: 0.0 }, style: st }) { mut v =>
+        icon(mut v, t, "icon", which, size.ICON_S, t.c.soft)
+        text(mut v, "t", words, .Caption, t.c.ink)
+        pressable(mut v, t, "x", "Remove ${words}", design.PressSpec { w: .Fixed(22.0), h: .Fixed(22.0), pad: ui.Insets.zero(), justify: .Center, look: ui.Style { radius: radius.S - 1.0 } }, move on_remove) { mut v, move f =>
+            icon_posed(mut v, t, "i", .Close, 12.0, mix(t.c.faint, t.c.ink, f.hover), design.IconPose { turn: 90.0 * f.press })
+        }
+    }
+}
+
+/// Rows with hairlines between them, in one card. Use [[list_item]] for each.
+@inline
+pub fn list<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, body: |mut ui.View<Msg>| -> ()) {
+    surface(mut v, t, key, design.SurfaceSpec { pad: space.XS + 2.0, gap: 2.0 }, body)
+}
+
+/// A row that opens something: icon, name, a line about it, and a note at the end.
+pub fn list_item<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, title: str, detail: str, note: str, selected: bool, move msg: Msg) {
+    let on = on_off(mut v, "${key}~on", selected, tempo.STATE)
+    let look = ui.Style { radius: radius.M, squircle: true, bg: .Some(t.c.accent_wash.scale_alpha(on)) }
+    pressable(mut v, t, key, title, design.PressSpec { w: .Fill, h: .Hug, pad: ui.Insets.xy(space.M, space.S + 2.0), gap: space.M, give: false, look }, move msg) { mut v, move f =>
+        icon_posed(mut v, t, "icon", which, size.ICON_L - 2.0, mix(t.c.soft, t.c.accent, on), design.IconPose { scale: 1.0 + 0.06 * f.hover })
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            text(mut v, "title", title, .Label, t.c.ink)
+            if !detail.is_empty() { text(mut v, "detail", detail, .Caption, t.c.soft) }
+        }
+        if !note.is_empty() { text(mut v, "note", note, .Caption, t.c.faint) }
+        icon_posed(mut v, t, "go", .ChevronRight, size.ICON_S, t.c.faint, design.IconPose { dx: 3.0 * f.hover, opacity: 0.5 + 0.5 * f.hover })
+    }
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// A table: a row of names over rows of [[data_row]], all on the same `tracks`.
+@inline
+pub fn table<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, tracks: [ui.GridTrack], names: [str], body: |mut ui.View<Msg>| -> ()) {
+    surface(mut v, t, key, design.SurfaceSpec { pad: space.XS + 2.0, gap: 0.0 }) { mut v =>
+        v.grid("names", ui.Box { gap: space.M, pad: ui.Insets.xy(space.M, space.S) }, tracks) { mut v =>
+            for i in 0..names.len() { text(mut v, "n${i}", names[i], .Caption, t.c.faint) }
+        }
+        divider(mut v, t, "rule")
+        body(mut v)
+    }
+}
+
+/// One row of a [[table]]. The first cell is its name.
+pub fn data_row<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, tracks: [ui.GridTrack], cells: [str], selected: bool, move msg: Msg) {
+    let on = on_off(mut v, "${key}~on", selected, tempo.STATE)
+    let look = ui.Style { radius: radius.S + 2.0, bg: .Some(t.c.accent_wash.scale_alpha(on)) }
+    pressable(mut v, t, key, if cells.len() > 0 { cells[0] } else { "" }, design.PressSpec { w: .Fill, h: .Hug, pad: ui.Insets.xy(space.M, space.S + 2.0), give: false, look }, move msg) { mut v, move _f =>
+        v.grid("cells", ui.Box { gap: space.M }, tracks) { mut v =>
+            for i in 0..cells.len() { text(mut v, "c${i}", cells[i], .Label, if i == 0 { t.c.ink } else { t.c.soft }) }
+        }
+    }
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// A figure and how it has changed. A new value counts up or down to itself.
+pub fn stat_card<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: f32, unit: str, change: str, tone: design.Tone) {
+    let now = v.spring("${key}~value", value, tempo.EMPHASIS)
+    surface(mut v, t, key, design.SurfaceSpec { gap: 6.0 }) { mut v =>
+        text(mut v, "label", label, .Caption, t.c.soft)
+        v.row("figure", ui.Box { align: .Baseline, gap: space.XS }) { mut v =>
+            text(mut v, "value", "${ui.nonneg_f32(std.f32.round(now)).to_u64()}", .Title, t.c.ink)
+            text(mut v, "unit", unit, .Caption, t.c.soft)
+        }
+        text(mut v, "change", change, .Caption, t.tone(tone))
+    }
+}

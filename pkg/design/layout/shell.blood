@@ -1,0 +1,165 @@
+/// The frame of an app window and the ways to divide it up.
+namespace design
+
+@derive(Copy)
+pub struct ShellSpec {
+    /// Whether the sidebar shows words or only its rail.
+    pub sidebar: bool = true
+    /// Whether the panel on the right is showing.
+    pub panel: bool = false
+    /// Set while any menu is open: the next click anywhere else sends `dismiss`.
+    pub menu_open: bool = false
+}
+
+/// One sheet over the backdrop: a sidebar, a hairline, the page, and a white panel set into its
+/// right side that slides in and out. `dismiss` is sent on a click outside an open menu, or on Escape. Put dialogs and toasts
+/// after this, in the same container, so they lie over it.
+@inline
+pub fn app_shell<Msg: std.Clone>(
+    mut v: ui.View<Msg>, t: design.Theme, spec: design.ShellSpec, move dismiss: Msg,
+    side: |mut ui.View<Msg>, move f32| -> (), main: |mut ui.View<Msg>| -> (), panel: |mut ui.View<Msg>| -> (),
+) {
+    let shown = on_off(mut v, "shell~panel", spec.panel, tempo.PANEL)
+    backdrop(mut v, t) { mut v =>
+        if spec.menu_open {
+            v.key(.Escape, ui.Mods {}, dismiss.clone())
+            let st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+            v.col("catch", ui.Box { h: .Fill, style: st }) { mut v =>
+                v.rect("all", ui.Box { h: .Fill })
+                v.on_click(dismiss.clone())
+                v.decorative()
+            }
+        }
+        v.col("edge", ui.Box { h: .Fill, pad: ui.Insets.all(space.M) }) { mut v =>
+            let sheet = v.style(ui.Style { bg: .Some(t.c.canvas), border: .Some(mix(ui.Color.from_rgb(0xffffffu32, 0.55), t.c.line_strong, t.dark)), border_w: size.HAIRLINE, radius: radius.SHEET, squircle: true, clip_children: true })
+            v.row("sheet", ui.Box { h: .Fill, style: sheet }) { mut v =>
+                sidebar(mut v, t, "side", spec.sidebar, side)
+                divider_v(mut v, t, "rule")
+                v.stack("main", ui.Box { h: .Fill }) { mut v =>
+                    band(mut v, t)
+                    v.row("split", ui.Box { h: .Fill }) { mut v =>
+                        v.col("page", ui.Box { h: .Fill, pad: ui.Insets { left: space.XL, top: space.S, right: space.XL, bottom: 0.0 } }) { mut v => main(mut v) }
+                        if visible(shown) {
+                            let st = v.style(ui.Style { opacity: ui.clamp01(shown) })
+                            // The contents keep their full width and slide, so nothing in them rewraps on the way.
+                            v.row("panel", ui.Box { w: .Fixed((size.SIDE_PANEL + space.L) * shown), h: .Fill, pad: ui.Insets { left: 0.0, top: space.L, right: 0.0, bottom: space.L }, style: st }) { mut v =>
+                                let card = v.style(ui.Style { bg: .Some(t.c.surface), border: .Some(t.c.line.scale_alpha(t.dark)), border_w: size.HAIRLINE, radius: radius.XL, squircle: true })
+                                v.col("in", ui.Box { w: .Fixed(size.SIDE_PANEL), h: .Fill, gap: space.M, pad: ui.Insets.all(space.L), style: card }) { mut v => panel(mut v) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The dark theme's light: red into orange across the top of the page, gone within a third of it.
+fn band<Msg>(mut v: ui.View<Msg>, t: design.Theme) {
+    if !(t.c.band_from.a > 0.004) { return }
+    v.stack("band", ui.Box { h: .Fixed(260.0) }) { mut v =>
+        v.decorative()
+        let across = v.style(ui.Style { gradient: .Some(ui.Gradient { from: t.c.band_from, to: t.c.band_to }) })
+        v.rect("across", ui.Box { h: .Fill, style: across })
+        let down = v.style(ui.Style { gradient: .Some(ui.Gradient { from: t.c.canvas.with_alpha(0.0), to: t.c.canvas.with_alpha(1.0), vertical: true }) })
+        v.rect("down", ui.Box { h: .Fill, style: down })
+    }
+}
+
+/// A page that scrolls, its column centered and no wider than `max_w`.
+@inline
+pub fn main_content<Msg>(mut v: ui.View<Msg>, key: str, max_w: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll(key, ui.Box { h: .Fill, pad: ui.Insets { left: space.S, top: space.S, right: space.S, bottom: space.XXL } }) { mut v =>
+        container(mut v, "page", max_w, gap, body)
+    }
+}
+
+/// A titled glass panel for a group of settings or details.
+@inline
+pub fn panel<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
+    surface(mut v, t, key, design.SurfaceSpec { material: .Frosted, radius: radius.L, gap: space.M }) { mut v =>
+        heading(mut v, t, "title", title, .Heading)
+        body(mut v)
+    }
+}
+
+/// An opaque card. For one that can be clicked, see [[action_card]].
+@inline
+pub fn card<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, body: |mut ui.View<Msg>| -> ()) {
+    surface(mut v, t, key, design.SurfaceSpec {}, body)
+}
+
+/// A shortcut to something the app can do: artwork at the top, words at the foot. Rises toward the
+/// pointer, its artwork leading.
+pub fn action_card<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, title: str, detail: str, move msg: Msg) {
+    let f = feel(mut v, t, key, true)
+    let look = surface_style(t, .Solid, radius.XL - 4.0, f.hover)
+    pressable(mut v, t, key, title, design.PressSpec { w: .Fill, h: .Fixed(172.0), pad: ui.Insets.all(space.L), align: .Start, look, veil: false }, move msg) { mut v, move f =>
+        v.col("in", ui.Box { h: .Fill, gap: space.XS }) { mut v =>
+            v.decorative()
+            icon_art(mut v, t, "art", which, 38.0, design.IconPose { dy: -2.0 * f.hover, scale: 1.0 + 0.08 * f.hover - 0.08 * f.press })
+            v.space()
+            text(mut v, "title", title, .Label, t.c.ink)
+            text(mut v, "detail", detail, .Caption, t.c.soft)
+        }
+    }
+}
+
+/// How many columns at least `min` wide fit in `width`.
+pub fn columns(width: f32, min: f32, gap: f32) -> u64 {
+    if !(width > 0.0) || !(min > 0.0) { return 1 }
+    std.num.max(((width + gap) / (min + gap)).to_u64(), 1)
+}
+
+/// Equal columns, as many as fit `width` at `min` or wider. Rows are as tall as their tallest cell.
+@inline
+pub fn grid<Msg>(mut v: ui.View<Msg>, key: str, width: f32, min: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    let n = columns(width, min, gap)
+    let tracks = [ui.GridTrack.fr(1.0) for _i in 0..n]
+    v.grid(key, ui.Box { gap }, tracks.view_of()) { mut v => body(mut v) }
+}
+
+/// The width of the left half of a [[split_panel]], and how a drag on its handle is going.
+@derive(Copy)
+pub struct Split { pub width: f32, pub min: f32 = 160.0, pub max: f32 = 600.0, from: f32 = 0.0 }
+
+@derive(Copy, Eq)
+pub enum SplitMove { Grab, Drag { dx: f32 }, Nudge { dx: f32 } }
+
+pub fn Split.apply(mut s: design.Split, m: design.SplitMove) {
+    let to = match m {
+        .Grab => { s.from = s.width; return }
+        .Drag { dx } => s.from + dx
+        .Nudge { dx } => s.width + dx
+    }
+    s.width = std.num.max<f32>(s.min, std.num.min<f32>(s.max, to))
+}
+
+/// Two halves with a handle between them that drags, or moves with the arrow keys.
+@inline
+pub fn split_panel<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, s: design.Split, h: ui.Sizing, on_move: |design.SplitMove| -> Msg, left: |mut ui.View<Msg>| -> (), right: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h }) { mut v =>
+        v.col("left", ui.Box { w: .Fixed(s.width), h: .Fill }) { mut v => left(mut v) }
+        split_handle(mut v, t, on_move)
+        v.col("right", ui.Box { h: .Fill }) { mut v => right(mut v) }
+    }
+}
+
+fn split_handle<Msg>(mut v: ui.View<Msg>, t: design.Theme, on_move: |design.SplitMove| -> Msg) {
+    let f = feel(mut v, t, "handle", true)
+    v.row("handle", ui.Box { w: .Fixed(space.L), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let grip = 32.0 + 24.0 * f.hover
+        let st = v.style(ui.Style { bg: .Some(mix(t.c.line_strong, t.c.accent, std.num.max<f32>(f.hover, f.focus))), corners: .Capsule })
+        v.rect("grip", ui.Box { w: .Fixed(3.0 + f.press), h: .Fixed(grip), style: st })
+    }
+    v.describe_click_label("Resize panels")
+    v.on_drag { ev =>
+        match ev.kind {
+            .Start => .Some(on_move(.Grab))
+            .Move | .End => .Some(on_move(.Drag { dx: ev.dx }))
+            .Cancel => .None
+        }
+    }
+    v.on_key(.Left, ui.Mods {}, on_move(.Nudge { dx: -space.L }))
+    v.on_key(.Right, ui.Mods {}, on_move(.Nudge { dx: space.L }))
+}

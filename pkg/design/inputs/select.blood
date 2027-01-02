@@ -1,0 +1,87 @@
+/// A choice from a list that opens under it, and the menus built on the same panel.
+namespace design
+
+/// One line of a menu.
+pub struct MenuItem {
+    pub label: str
+    pub icon: Option<design.Icon> = .None
+    /// A shortcut or a short note, at the far end.
+    pub hint: str = ""
+    pub checked: bool = false
+    pub danger: bool = false
+    pub disabled: bool = false
+    /// A line above it, to start a new group.
+    pub divided: bool = false
+}
+
+fn menu_look(t: design.Theme) -> ui.Style { ui.Style { frost: 1.0, ..surface_style(t, .Raised, radius.L + 2.0, 0.0) } }
+
+@inline
+fn menu_rows<Msg>(mut v: ui.View<Msg>, t: design.Theme, items: [design.MenuItem], pick: |u64| -> Msg) {
+    for i in 0..items.len() {
+        if items[i].divided { divider(mut v, t, "d${i}") }
+        let quiet = if items[i].danger { t.c.danger } else { t.c.soft }
+        let ink = if items[i].danger { t.c.danger } else { t.c.ink }
+        let look = ui.Style { radius: radius.S + 2.0, bg: .Some(if items[i].checked { t.c.accent_wash } else { ui.Color.clear() }) }
+        pressable(mut v, t, "i${i}", items[i].label, design.PressSpec { w: .Fill, h: .Fixed(size.CONTROL_S + 6.0), pad: ui.Insets.xy(space.S + 2.0, 0.0), gap: space.S + 2.0, look, give: false, disabled: items[i].disabled }, pick(i)) { mut v, move f =>
+            if items[i].icon is .Some(g) { icon_posed(mut v, t, "icon", g, size.ICON_M - 1.0, mix(quiet, ink, f.hover), design.IconPose { scale: 1.0 + 0.06 * f.hover }) }
+            text(mut v, "label", items[i].label, .Label, ink)
+            v.decorative()
+            v.space()
+            if !items[i].hint.is_empty() { text(mut v, "hint", items[i].hint, .Caption, t.c.faint) }
+            if items[i].checked { icon(mut v, t, "check", .Check, size.ICON_S, t.c.accent) }
+        }
+        v.describe(if items[i].checked { ui.SELECTABLE | ui.SELECTED } else if items[i].disabled { ui.DISABLED } else { ui.SELECTABLE }, "")
+    }
+}
+
+/// A menu hanging off the control declared just before it in the same column. The app keeps `open`
+/// and passes its closing message to [[app_shell]]'s `dismiss`, which catches clicks elsewhere.
+@inline
+pub fn dropdown_menu<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, open: bool, side: design.Side, width: f32, items: [design.MenuItem], pick: |u64| -> Msg) {
+    let in_ = on_off(mut v, "${key}~open", open, tempo.MODAL)
+    float(mut v, key, side, in_, open, menu_look(t), ui.Box { w: .Fixed(width), gap: 2.0, pad: ui.Insets.all(5.0) }) { mut v => menu_rows(mut v, t, items, pick) }
+}
+
+/// A menu at a point, for right clicks. Declare it last in the window so it lies over everything.
+@inline
+pub fn context_menu<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, open: bool, x: f32, y: f32, items: [design.MenuItem], pick: |u64| -> Msg) {
+    let in_ = on_off(mut v, "${key}~open", open, tempo.MODAL)
+    if !visible(in_) { return }
+    let width: f32 = 220.0
+    let tall = items.len().to_f32() * (size.CONTROL_S + 8.0) + 10.0
+    let left = ui.nonneg_f32(std.num.min<f32>(x, v.width() - width - space.S))
+    let top = ui.nonneg_f32(std.num.min<f32>(y, v.height() - tall - space.S))
+    let pass = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: pass }) { mut v =>
+        let st = v.style(ui.Style { overlay: true, blocks_input: open, opacity: ui.clamp01(in_), scale: tempo.ENTER_SCALE + (1.0 - tempo.ENTER_SCALE) * in_, anchor_x: 0.0, anchor_y: 0.0, ..menu_look(t) })
+        v.col("panel", ui.Box { w: .Fixed(width), gap: 2.0, pad: ui.Insets.all(5.0), style: st }) { mut v => menu_rows(mut v, t, items, pick) }
+    }
+}
+
+@derive(Copy)
+pub struct SelectSpec { pub width: f32 = 220.0, pub icon: Option<design.Icon> = .None, pub disabled: bool = false, pub quiet: bool = false, pub side: design.Side = .Below }
+
+/// Shows the chosen option and opens the rest. The chevron turns over while it is open. `quiet`
+/// makes it a pill like the buttons beside it, for use inside another control.
+@inline
+pub fn select<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, options: [str], chosen: Option<u64>, open: bool, spec: design.SelectSpec, move on_toggle: Msg, pick: |u64| -> Msg) {
+    let turn = on_off(mut v, "${key}~turn", open, tempo.MODAL)
+    let items = [design.MenuItem { label: options[i].clone(), checked: chosen == .Some(i) } for i in 0..options.len()]
+    let above = spec.side is .Above | .AboveEnd | .AboveCenter
+    let g = v.open_col(key, ui.Box { w: .Fixed(spec.width) })
+    let rest = design.Feel { focus: turn }
+    let look = if spec.quiet { ui.Style { radius: t.c.corner(size.CONTROL_M), bg: .Some(t.c.raised), border: .Some(t.c.line.scale_alpha(t.dark)), border_w: size.HAIRLINE, shadow_blur: 12.0, shadow_dy: 2.0, shadow_alpha: t.c.shadow * 0.8 } } else { field_look(t, rest, 0.0, t.c.corner(size.CONTROL_M)) }
+    // Only one of these is ever declared, so both can use the same key without clashing.
+    if above { dropdown_menu(mut v, t, "menu", open, spec.side, spec.width, items, pick) }
+    pressable(mut v, t, "trigger", label, design.PressSpec { w: .Fill, look, disabled: spec.disabled, give: false }, move on_toggle) { mut v, move f =>
+        if spec.icon is .Some(i) { icon(mut v, t, "icon", i, size.ICON_M, t.c.soft) }
+        let (words, ink) = if chosen is .Some(i) && i < options.len() { (options[i].clone(), t.c.ink) } else { (label.clone(), t.c.faint) }
+        text_fill(mut v, "value", words, .Label, ink, .Left)
+        v.decorative()
+        icon_posed(mut v, t, "chevron", .ChevronDown, size.ICON_M, mix(t.c.faint, t.c.ink, f.hover), design.IconPose { turn: 180.0 * turn, dy: 1.0 * f.press })
+    }
+    v.describe(if open { ui.EXPANDED } else { 0u8 }, if chosen is .Some(i) && i < options.len() { options[i] } else { "" })
+    if !above { dropdown_menu(mut v, t, "menu", open, spec.side, spec.width, items, pick) }
+    v.end(move g)
+}

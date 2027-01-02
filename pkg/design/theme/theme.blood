@@ -1,0 +1,109 @@
+/// The theme manager: what every component is handed, and the loop that keeps it current.
+namespace design
+
+/// What the window knows that a `ui.View` does not say: which control is held down and which has
+/// the keyboard. `run` fills it in; a test passes what it wants to see.
+@derive(Copy)
+pub struct Env {
+    pub mode: design.Mode = .Dark
+    pub pressed: ui.Id = ui.Id.none()
+    pub focused: ui.Id = ui.Id.none()
+}
+
+/// Passed to every component. Make it once at the top of `draw` with [[theme]].
+@derive(Copy)
+pub struct Theme {
+    pub c: design.Palette
+    /// 0 in light, 1 in dark, and in between while the theme changes. Icons fade on it too.
+    pub dark: f32
+    pub mode: design.Mode
+    pub env: design.Env
+    /// Draws every control as if it were in this state. Only the showcase sets it.
+    pub pose: Option<design.Pose> = .None
+}
+
+/// The theme for this frame. Call it once, first thing in `draw`, before opening any container.
+pub fn theme<Msg>(mut v: ui.View<Msg>, env: design.Env) -> design.Theme {
+    let goal: f32 = match env.mode { .Light => 0.0, .Dark => 1.0 }
+    let dark = ui.clamp01(v.spring("design.theme", goal, tempo.THEME))
+    design.Theme { c: Palette.mix(Palette.light(), Palette.dark(), dark), dark, mode: env.mode, env }
+}
+
+/// A theme at rest, for tests and for showing one mode inside the other.
+pub fn Theme.still(mode: design.Mode) -> design.Theme {
+    match mode {
+        .Light => design.Theme { c: Palette.light(), dark: 0.0, mode, env: design.Env { mode } }
+        .Dark => design.Theme { c: Palette.dark(), dark: 1.0, mode, env: design.Env { mode } }
+    }
+}
+
+pub fn Theme.posed(t: design.Theme, pose: design.Pose) -> design.Theme { design.Theme { pose: .Some(pose), ..t } }
+
+/// The size and name of the one window `run` opens.
+@derive(Copy)
+pub struct WindowSize { pub w: f32, pub h: f32, pub min_w: f32 = 0.0, pub min_h: f32 = 0.0 }
+
+priv fn native(mode: design.Mode) -> ui.tokens.Theme { match mode { .Light => .Light, .Dark => .Dark } }
+
+/// Runs one window until it closes, like `ui.app.run`, handing `draw` a [[Theme]] that follows
+/// `mode` and the pointer. Animation follows the system's reduced-motion setting. Returns 0 when
+/// the window closes and 2 if it could not open.
+@inline
+pub fn run<S: std.Storable, Msg: std.Clone + std.Storable>(
+    title: str,
+    size: design.WindowSize,
+    move state: S,
+    mode: |S| -> design.Mode,
+    draw: |S, design.Theme, mut ui.View<Msg>| -> (),
+    on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+) -> u8 from {} needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = move state
+    let env = design.Env {}
+    let pref = ui.MotionPref.Full
+    let opened = false
+    while true {
+        let m = mode(s)
+        if m != env.mode {
+            env.mode = m
+            r.invalidate(ui.app.MAIN)
+        }
+        let alive = r.next(
+            mut s,
+            |_s: S, mut sh: ui.app.Shell<ui.app.Main, Msg>| {
+                sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+                    kind: .Standard {
+                        initial_size: ui.app.Size.new(size.w, size.h)
+                        min: .Some(ui.app.Size.new(size.min_w, size.min_h))
+                    }
+                    theme: native(env.mode)
+                    motion: pref
+                })
+            },
+            |_id: ui.app.Main, s: S, mut v: ui.View<Msg>| {
+                let t = theme(mut v, env)
+                draw(s, t, mut v)
+            },
+            |mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>| { on(mut s, move msg, mut cmds) },
+        )
+        if !alive { break }
+        let .Some(slot) = r.find_slot(ui.app.MAIN) else {
+            if opened { break } else { return 2u8 }
+        }
+        opened = true
+        // A view cannot ask who is pressed, so look after each turn and draw again on a change.
+        if r.take_slot(slot) is .Some(win) {
+            let pressed = win.session.scene.pressed()
+            let focused = win.session.scene.focused()
+            pref = if win.sh.has_cap(ui.CAP_REDUCE_MOTION) { .Reduced } else { .Full }
+            r.restore_slot(slot, move win)
+            if pressed != env.pressed || focused != env.focused {
+                env.pressed = pressed
+                env.focused = focused
+                r.invalidate(ui.app.MAIN)
+            }
+        }
+    }
+    0u8
+}

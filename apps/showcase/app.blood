@@ -1,0 +1,259 @@
+/// The showcase: every component of `design`, live, in both themes.
+namespace showcase
+
+@derive(Copy, Eq, Show)
+pub enum Page { Workspace, Foundations, Controls, Navigation, Feedback, Data }
+
+pub fn Page.title(p: showcase.Page) -> str {
+    match p {
+        .Workspace => "Workspace"
+        .Foundations => "Foundations"
+        .Controls => "Controls"
+        .Navigation => "Navigation"
+        .Feedback => "Feedback"
+        .Data => "Data"
+    }
+}
+
+const PAGES: [(showcase.Page, design.Icon); 6] = [
+    (.Workspace, .Home), (.Foundations, .Palette), (.Controls, .Command), (.Navigation, .Layers), (.Feedback, .Bell), (.Data, .Grid),
+]
+
+/// The one menu that can be open at a time.
+@derive(Copy, Eq, Show)
+pub enum Menu { Closed, Model, Theme, Actions, Right { x: f32, y: f32 } }
+
+@derive(Copy, Eq, Show)
+pub enum Who { User, Model }
+
+pub struct Turn { who: showcase.Who, words: str, status: design.Status = .Idle }
+
+pub enum Msg {
+    Go(showcase.Page)
+    FlipMode
+    ToggleSidebar
+    TogglePanel
+    Open(showcase.Menu)
+    CloseMenu
+    PickModel(u64)
+    PickTheme(u64)
+    PickAction(u64)
+    // Controls
+    Run { which: u64, fails: bool }
+    Finish { status: design.Status }
+    Settle
+    Check(u64)
+    Radio(u64)
+    Switch(u64)
+    Slide(f32)
+    Name(str)
+    Search(str)
+    ClearSearch
+    Edit(design.DraftEdit)
+    // Navigation
+    Tab(u64)
+    Section(u64)
+    Crumb(u64)
+    Nav(u64)
+    Split(design.SplitMove)
+    // Feedback
+    Dialog(bool)
+    Confirm
+    Toast(ui.kit.ToastTone)
+    DropToast(u64)
+    Ring
+    Notice(bool)
+    Progress(f32)
+    // Data
+    Row(u64)
+    Item(u64)
+    Recount
+    Untag
+    // Workspace
+    Prompt(str)
+    Send
+    Stop
+    Ask(u64)
+    Word { turn: u64, at: u64 }
+    History(u64)
+    Pick(u64)
+    ArchivePicked
+    Bloom
+    ToolOpen
+    Attach
+    Detach
+    NewChat
+    Nothing
+}
+
+pub struct App {
+    mode: design.Mode = .Light
+    page: showcase.Page = .Workspace
+    sidebar: bool = true
+    panel: bool = true
+    menu: showcase.Menu = .Closed
+    model: u64 = 0
+    accent: u64 = 0
+    status: design.Status = .Idle
+    /// Which of the buttons that run something is running.
+    running: u64 = 0
+    checks: [bool; 3] = [false, true, false]
+    radio: u64 = 0
+    switches: [bool; 2] = [true, false]
+    level: f32 = 0.6
+    name: str = ""
+    search: str = ""
+    draft: design.Draft
+    tab: u64 = 0
+    section: u64 = 0
+    crumb: u64 = 2
+    nav: u64 = 0
+    split: design.Split = design.Split { width: 260.0 }
+    dialog: bool = false
+    toasts: ui.kit.ToastQueue
+    rings: u64 = 0
+    notice: bool = true
+    progress: f32 = 0.35
+    row: u64 = 0
+    item: u64 = 0
+    counted: bool = true
+    tagged: bool = true
+    prompt: str = ""
+    sent: u64 = 0
+    turns: Vec<showcase.Turn> = []
+    busy: bool = false
+    history: u64 = 0
+    picked: [bool; 6] = [false; 6]
+    archived: [bool; 6] = [false; 6]
+    blooms: u64 = 0
+    tool_open: bool = false
+    attached: bool = false
+    clips: u64 = 0
+}
+
+pub fn App.new() -> showcase.App {
+    showcase.App { draft: design.Draft.of("Explain what this function does, then suggest a shorter version."), toasts: ui.kit.ToastQueue.new() }
+}
+
+const MODELS: [str; 3] = ["Balanced", "Fast", "Thorough"]
+const HISTORY: [(str, str, str, u64); 6] = [
+    ("Parser fails on empty input", "Empty files crash before the first token", "2h ago", 2),
+    ("Rename the session store", "Every call site, and the docs", "3h ago", 1),
+    ("Why is the build slow?", "Most of it is one package, rebuilt twice", "3h ago", 3),
+    ("Draft release notes", "From the commits since the last tag", "Yesterday", 1),
+    ("Tests for the registry", "Swapping a name nobody registered", "Monday", 2),
+    ("Explain the swap policy", "When an old module stays in place", "Monday", 1),
+]
+const ASKS: [str; 3] = ["Write a test for the last change", "Help me improve this prompt", "Explain how the packages fit together"]
+const ANSWER: str = "The registry keeps one module per name and refuses a swap when the protocol version differs or the candidate is unhealthy. The old module stays in place in both cases, so a bad build never takes the port down. I would add one test for swapping a name that was never registered."
+
+fn reply_at(at: u64) -> u64 {
+    let i = at
+    while i < ANSWER.len() && ANSWER.byte(i) != ' ' { i += 1 }
+    i
+}
+
+fn App.any_picked(s: showcase.App) -> bool {
+    for p in s.picked { if p { return true } }
+    false
+}
+
+fn App.say(mut s: showcase.App, move words: str, mut cmds: ui.Cmds<showcase.Msg>) {
+    if s.busy || words.is_empty() { return }
+    s.turns.push(showcase.Turn { who: .User, words: move words })
+    s.turns.push(showcase.Turn { who: .Model, words: "", status: .Loading })
+    s.sent += 1
+    s.busy = true
+    s.prompt = ""
+    s.attached = false
+    cmds.after(std.time.millis(1100), .Word { turn: s.turns.len() - 1, at: 0 })
+}
+
+fn App.stop(mut s: showcase.App, status: design.Status) {
+    s.busy = false
+    if s.turns.len() > 0 {
+        let last = s.turns.len() - 1
+        s.turns[last].status = status
+    }
+}
+
+pub fn on(mut s: showcase.App, move msg: showcase.Msg, mut cmds: ui.Cmds<showcase.Msg>) {
+    match move msg {
+        .Go(p) => s.page = p
+        .FlipMode => s.mode = s.mode.flipped()
+        .ToggleSidebar => s.sidebar = !s.sidebar
+        .TogglePanel => s.panel = !s.panel
+        .Open(m) => s.menu = if s.menu == m { .Closed } else { m }
+        .CloseMenu => s.menu = .Closed
+        .PickModel(i) => { s.model = i; s.menu = .Closed }
+        .PickTheme(i) => { s.accent = i; s.menu = .Closed }
+        .PickAction(_) => s.menu = .Closed
+        .Run { which, fails } => {
+            if !(s.status is .Idle) { return }
+            s.running = which
+            s.status = .Loading
+            cmds.after(std.time.millis(1400), .Finish { status: if fails { .Error } else { .Success } })
+        }
+        .Finish { status } => { s.status = status; cmds.after(std.time.millis(1600), .Settle) }
+        .Settle => s.status = .Idle
+        .Check(i) => if i == 0 {
+            let all = s.checks[1] && s.checks[2]
+            s.checks = [s.checks[0], !all, !all]
+        } else { s.checks[i] = !s.checks[i] }
+        .Radio(i) => s.radio = i
+        .Switch(i) => s.switches[i] = !s.switches[i]
+        .Slide(x) => s.level = x
+        .Name(x) => s.name = move x
+        .Search(x) => s.search = move x
+        .ClearSearch => s.search = ""
+        .Edit(e) => s.draft.apply(move e)
+        .Tab(i) => s.tab = i
+        .Section(i) => s.section = i
+        .Crumb(i) => s.crumb = i
+        .Nav(i) => s.nav = i
+        .Split(m) => s.split.apply(m)
+        .Dialog(open) => s.dialog = open
+        .Confirm => { s.dialog = false; cmds.send(.Toast(.Success)) }
+        .Toast(tone) => {
+            let (title, detail) = match tone.to_feedback() {
+                .Info => ("Update ready", "It installs the next time you restart.")
+                .Ok => ("Branch deleted", "feature/old-parser is gone from this machine.")
+                .Warn => ("Running low on space", "2 GB left on this disk.")
+                .Danger => ("Could not reach the server", "Check the connection and try again.")
+            }
+            let id = s.toasts.push(tone, move title, move detail, 0u32, true)
+            cmds.after(std.time.millis(design.tempo.TOAST_MS), .DropToast(id))
+        }
+        .DropToast(id) => { let _ = s.toasts.dismiss(id) }
+        .Ring => s.rings += 1
+        .Notice(show) => s.notice = show
+        .Progress(x) => s.progress = x
+        .Row(i) => s.row = i
+        .Item(i) => s.item = i
+        .Recount => s.counted = !s.counted
+        .Untag => s.tagged = !s.tagged
+        .Prompt(x) => s.prompt = move x
+        .Send => { let words = s.prompt.trim(); s.say(move words, mut cmds) }
+        .Ask(i) => s.say(ASKS[i].clone(), mut cmds)
+        .Stop => s.stop(.Idle)
+        .Word { turn, at } => {
+            // A stopped or cleared answer leaves its last timer behind; it finds nothing to do.
+            if !s.busy || turn + 1 != s.turns.len() { return }
+            let end = reply_at(at + 1)
+            s.turns[turn].words = ANSWER[0..end].clone()
+            if end < ANSWER.len() { cmds.after(std.time.millis(45), .Word { turn, at: end }) } else { s.stop(.Success) }
+        }
+        .History(i) => s.history = i
+        .Pick(i) => s.picked[i] = !s.picked[i]
+        .ArchivePicked => for i in 0..6u64 {
+            s.archived[i] = s.archived[i] || s.picked[i]
+            s.picked[i] = false
+        }
+        .Bloom => s.blooms += 1
+        .ToolOpen => s.tool_open = !s.tool_open
+        .Attach => { s.attached = true; s.clips += 1 }
+        .Detach => s.attached = false
+        .NewChat => { s.stop(.Idle); s.turns.clear() }
+        .Nothing => {}
+    }
+}

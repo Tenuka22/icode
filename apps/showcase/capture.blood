@@ -1,0 +1,105 @@
+/// Plays steps against the real GPU renderer with no window, for looking at a state or a moment in
+/// an animation: `page=NAME`, `light`, `dark`, `flip`, `size=W,H`, `move=X,Y`, `down`, `up`, `click=X,Y`, `scroll=POINTS`,
+/// `key=NAME`, `type=TEXT`, `wait=MS`, `out=FILE`.
+namespace showcase
+
+struct Stage { app: showcase.App, scene: ui.Scene<showcase.Msg>, shell: ui.Window, env: design.Env, now: u64, x: f32 = 0.0, y: f32 = 0.0 }
+
+fn handle(mut s: showcase.App, move m: showcase.Msg, move cmds: ui.Cmds<showcase.Msg>) -> ui.Cmds<showcase.Msg> {
+    on(mut s, move m, mut cmds)
+    move cmds
+}
+
+fn paint(s: showcase.App, env: design.Env, mut v: ui.View<showcase.Msg>) {
+    let t = design.theme(mut v, design.Env { mode: s.mode, ..env })
+    draw(s, t, mut v)
+}
+
+fn Stage.send(mut st: showcase.Stage, move e: ui.Input) needs { ui.WindowHost } {
+    let env = st.env
+    st.scene.input_with(mut st.app, e, |s: showcase.App, mut v: ui.View<showcase.Msg>| { paint(s, env, mut v) }, handle)
+    st.step()
+}
+
+fn Stage.step(mut st: showcase.Stage) needs { ui.WindowHost } {
+    // Twice, as in `design.run`: once for the input, and once more if it changed who is pressed.
+    for _pass in 0..2u64 {
+        st.env = design.Env { pressed: st.scene.pressed(), focused: st.scene.focused(), ..st.env }
+        let env = st.env
+        st.scene.invalidate()
+        let kind = st.scene.step_host_with(st.app, mut st.shell, |s: showcase.App, mut v: ui.View<showcase.Msg>| { paint(s, env, mut v) })
+        let _ = st.shell.present_offscreen(mut st.scene, kind, true)
+    }
+}
+
+fn Stage.wait(mut st: showcase.Stage, ms: u64) needs { ui.WindowHost } {
+    let end = st.now + ms * 1_000_000
+    while st.now < end {
+        st.now = std.num.min(st.now + 16_000_000, end)
+        st.send(.Tick { now_ns: st.now })
+    }
+}
+
+fn pair(words: str) -> (f32, f32) {
+    let parts = words.split(",")
+    if parts.len() != 2 { return (0.0, 0.0) }
+    ((std.num.parse_f64(parts[0]) ?? 0.0).to_f32(), (std.num.parse_f64(parts[1]) ?? 0.0).to_f32())
+}
+
+fn key_named(name: str) -> ui.KeyIn {
+    match name {
+        "tab" => .Tab
+        "enter" => .Enter
+        "space" => .Space
+        "left" => .Left
+        "right" => .Right
+        "up" => .Up
+        "down" => .Down
+        "home" => .Home
+        "end" => .End
+        "backspace" => .Backspace
+        _ => .Escape
+    }
+}
+
+fn capture(steps: [str]) -> u8 needs { ui.WindowHost } {
+    let area: (f32, f32) = (1280.0, 820.0)
+    for s in steps { if s.starts_with("size=") { area = pair(s[5..s.len()]) } }
+    let (w, h) = area
+    let shell = ui.Window.open(w, h, "showcase", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Retina2x })
+    if !shell.is_open() { return 2u8 }
+    let st = showcase.Stage { app: App.new(), scene: ui.Scene.open<showcase.Msg>(512, w, h), shell: move shell, env: design.Env {}, now: 1_000_000_000 }
+    // What comes before the first frame is where things start, not something to animate.
+    let started = false
+    let failed = false
+    for s in steps {
+        let at = s.find("=") ?? s.len()
+        let name = s[0..at].clone()
+        let rest = s[std.num.min(at + 1, s.len())..s.len()].clone()
+        if name == "light" { st.app.mode = .Light } else if name == "dark" { st.app.mode = .Dark } else if name == "page" {
+            for i in 0..PAGES.len() { if PAGES[i].0.title().starts_with(rest) { st.app.page = PAGES[i].0 } }
+        } else {
+            if !started {
+                started = true
+                st.send(.Tick { now_ns: st.now })
+                st.wait(900)
+            }
+            let (x, y) = pair(rest)
+            match name {
+                "wait" => st.wait(std.num.parse_u64(rest) ?? 0)
+                "move" => { st.x = x; st.y = y; st.send(.Move { x, y }) }
+                "scroll" => st.send(.Wheel { x: st.x, y: st.y, dy: (std.num.parse_f64(rest) ?? 0.0).to_f32() })
+                "down" => st.send(.Down { x: st.x, y: st.y })
+                "up" => st.send(.Up { x: st.x, y: st.y })
+                "click" => { st.x = x; st.y = y; st.send(.Move { x, y }); st.send(.Down { x, y }); st.send(.Up { x, y }) }
+                "key" => st.send(.Key { key: key_named(rest) })
+                "type" => st.send(.Commit { text: move rest })
+                "flip" => { st.app.mode = st.app.mode.flipped(); st.step() }
+                "out" => { if !st.shell.screenshot(rest) { failed = true } }
+                _ => {}
+            }
+        }
+    }
+    st.shell.close()
+    if failed { 3u8 } else { 0u8 }
+}

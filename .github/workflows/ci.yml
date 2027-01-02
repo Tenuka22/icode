@@ -24,6 +24,9 @@ jobs:
       - name: Verify toolchain
         run: blood --version
 
+      - name: Fetch packages
+        run: blood pkg fetch
+
       - name: Dependency check
         run: bash scripts/check-deps.sh
 

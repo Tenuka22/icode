@@ -1,4 +1,4 @@
 Workspace {
-    members: ["apps/cli", "pkg/*", "modules/*"]
+    members: ["apps/cli", "apps/showcase", "pkg/*", "modules/*"]
     toolchain: "0.0.25"
 }

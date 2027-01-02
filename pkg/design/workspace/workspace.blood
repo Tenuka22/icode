@@ -1,0 +1,222 @@
+/// The parts of a conversation with a model.
+namespace design
+
+@derive(Copy)
+pub struct PromptSpec {
+    /// `Loading` while an answer is being written: the send button becomes a stop button.
+    pub status: design.Status = .Idle
+    /// How many prompts have been sent, so the plane can fly once for each.
+    pub sent: u64 = 0
+}
+
+/// The line a prompt is typed on, alone. Enter sends it.
+@inline
+pub fn prompt_input<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: str, move on_send: Msg, send: |move str| -> Msg) {
+    plain_field(mut v, t, key, label, value, .Body, 32.0, send)
+    v.on_key(.Enter, ui.Mods {}, move on_send)
+}
+
+/// Where prompts are written: the field, and under it a row for `tools` on the left and the send
+/// button on the right. `attached` goes above the field when there is something to show. The edge
+/// lights up while it has the keyboard.
+@inline
+pub fn prompt_composer<Msg: std.Clone>(
+    mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: str, spec: design.PromptSpec,
+    move on_send: Msg, move on_stop: Msg, send: |move str| -> Msg, attached: |mut ui.View<Msg>| -> (), tools: |mut ui.View<Msg>| -> (),
+) {
+    let f = feel_of(mut v, t, key, v.scope_id().child(key).child("line").child("field"), true)
+    // An outline on the sheet, not a card: in the dark it sinks instead.
+    let st = v.style(ui.Style { bg: .Some(mix(t.c.surface.with_alpha(0.0), t.c.sunken, t.dark)), border: .Some(mix(t.c.line_strong.scale_alpha(0.7), t.c.soft, f.focus)), border_w: size.HAIRLINE, radius: radius.XL, squircle: true })
+    v.col(key, ui.Box { gap: space.XL, pad: ui.Insets { left: space.L, top: space.M, right: space.M, bottom: space.M }, style: st }) { mut v =>
+        attached(mut v)
+        v.row("line", ui.Box { align: .Center, gap: space.S + 2.0 }) { mut v =>
+            icon_posed(mut v, t, "spark", .Sparkle, size.ICON_M, mix(t.c.faint, t.c.art_core, f.focus), design.IconPose { turn: 45.0 * swell(f.focus), scale: 1.0 + 0.1 * f.focus })
+            prompt_input(mut v, t, "field", label, value, on_send.clone(), send)
+        }
+        v.row("tools", ui.Box { align: .Center, gap: space.S }) { mut v =>
+            tools(mut v)
+            v.space()
+            send_button(mut v, t, "send", value.is_empty(), spec, on_send.clone(), on_stop.clone())
+        }
+    }
+}
+
+/// Fills in once there is something to send, launches its plane when pressed, and turns into a
+/// stop button while an answer is on its way.
+pub fn send_button<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, empty: bool, spec: design.PromptSpec, move on_send: Msg, move on_stop: Msg) {
+    let busy = spec.status is .Loading
+    let ready = on_off(mut v, "${key}~ready", busy || !empty, tempo.STATE)
+    let stop = on_off(mut v, "${key}~stop", busy, tempo.STATE)
+    let left = pulse(mut v, "${key}~sent", spec.sent, tempo.EMPHASIS)
+    let side = size.CONTROL_L - 2.0
+    let f = feel(mut v, t, key, busy || !empty)
+    let bg = mix(t.c.line_strong, mix(t.c.primary, t.c.on_primary, 0.14 * f.hover), ready)
+    let ink = mix(t.c.canvas.with_alpha(1.0), t.c.on_primary, ready)
+    let spec_ = design.PressSpec { w: .Fixed(side), h: .Fixed(side), pad: ui.Insets.zero(), justify: .Center, inert: empty && !busy, look: ui.Style { corners: .Circle, radius: side * 0.5, bg: .Some(bg) } }
+    pressable(mut v, t, key, if busy { "Stop" } else { "Send" }, spec_, if busy { move on_stop } else { move on_send }) { mut v, move f =>
+        v.stack("glyph", ui.Box.fixed(size.ICON_M, size.ICON_M)) { mut v =>
+            let g = Gesture.Launch.pose(left, size.ICON_M)
+            if stop < 0.996 { icon_posed(mut v, t, "send", .ArrowUp, size.ICON_M, ink, design.IconPose { dx: 0.0, dy: 1.6 * g.dy - 1.5 * f.hover, scale: 1.0 - 0.5 * stop, opacity: g.opacity * (1.0 - stop) }) }
+            if visible(stop) {
+                let st = v.style(ui.Style { bg: .Some(ink), radius: 3.0, opacity: stop, scale: 0.4 + 0.6 * stop })
+                v.row("stop", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.rect("s", ui.Box { w: .Fixed(11.0), h: .Fixed(11.0), style: st }) }
+            }
+        }
+    }
+}
+
+/// Opens a file picker. The clip swings each time `count` goes up.
+pub fn attachment_button<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, count: u64, move msg: Msg) {
+    tool_pill(mut v, t, key, .Paperclip, "Attach", .Ring, count, move msg)
+}
+
+/// A tool under the prompt: an icon and a word on a soft pill.
+pub fn tool_pill<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, label: str, gesture: design.Gesture, count: u64, move msg: Msg) {
+    let left = pulse(mut v, "${key}~g", count, tempo.EMPHASIS)
+    let look = ui.Style { bg: .Some(t.c.raised), border: .Some(t.c.line.scale_alpha(t.dark)), border_w: size.HAIRLINE, radius: t.c.corner(size.CONTROL_M + 2.0), shadow_blur: 12.0, shadow_dy: 2.0, shadow_alpha: t.c.shadow * 0.8 }
+    pressable(mut v, t, key, label, design.PressSpec { h: .Fixed(size.CONTROL_M + 2.0), pad: ui.Insets.xy(space.L, 0.0), look }, move msg) { mut v, move f =>
+        icon_posed(mut v, t, "icon", which, size.ICON_M - 1.0, mix(t.c.faint, t.c.ink, f.hover), gesture.pose(left, size.ICON_M))
+        text(mut v, "label", label, .Label, mix(t.c.soft, t.c.ink, f.hover))
+        v.decorative()
+    }
+}
+
+/// One of the models a prompt can go to, and the list of the others.
+@inline
+pub fn model_selector<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, models: [str], chosen: u64, open: bool, move on_toggle: Msg, pick: |u64| -> Msg) {
+    select(mut v, t, key, "Model", models, .Some(chosen), open, design.SelectSpec { width: 168.0, icon: .Some(.Cpu), quiet: true, side: .Above }, move on_toggle, pick)
+}
+
+/// What the user said, on the right. Rises in when it is added.
+pub fn message_bubble<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str) {
+    let enter = v.style(ui.Style { fade_enter: true, enter_dy: tempo.SLIDE * 2.0, transition: .Curve(tempo.PANEL.enter) })
+    v.row(key, ui.Box { justify: .End, style: enter }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(t.c.raised), shadow_blur: 14.0, shadow_dy: 2.0, shadow_alpha: t.c.shadow, radii: .Some(ui.CornerRadii.new(radius.XL, radius.XL, space.XS + 2.0, radius.XL)) })
+        v.col("b", ui.Box { w: .Hug, max_w: 480.0, pad: ui.Insets.xy(space.L, space.S + 2.0), style: st }) { mut v => text(mut v, "t", words, .Body, t.c.ink) }
+    }
+}
+
+/// What the model said, with how it is getting on over it and, in `body`, anything it did and what
+/// can be done with the answer. Bars stand in for the words until the first ones arrive.
+@inline
+pub fn ai_response<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str, status: design.Status, body: |mut ui.View<Msg>| -> ()) {
+    let enter = v.style(ui.Style { fade_enter: true, enter_dy: tempo.SLIDE * 2.0, transition: .Curve(tempo.PANEL.enter) })
+    v.col(key, ui.Box { gap: space.S + 2.0, style: enter }) { mut v =>
+        generation_status(mut v, t, "status", status)
+        if words.is_empty() && status is .Loading {
+            skeleton(mut v, t, "s1", 420.0, 10.0)
+            skeleton(mut v, t, "s2", 360.0, 10.0)
+            skeleton(mut v, t, "s3", 240.0, 10.0)
+        } else {
+            text(mut v, "t", words, .Body, t.c.ink)
+        }
+        body(mut v)
+    }
+}
+
+/// Working, done or failed, as one glyph that turns from one into the next with the word beside it.
+pub fn generation_status<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, status: design.Status) {
+    let m = status_mix(mut v, key, status)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: space.S }) { mut v =>
+        v.stack("glyph", ui.Box.fixed(size.ICON_M, size.ICON_M)) { mut v =>
+            icon_posed(mut v, t, "idle", .Sparkle, size.ICON_M, t.c.art_core, design.IconPose { opacity: 1.0 - m.cover(), scale: 1.0 - 0.4 * m.cover() })
+            status_glyph(mut v, t, "state", m, size.ICON_M, t.c.art_core, t.c.ok, t.c.danger)
+        }
+        let words = match status { .Idle => "Ready", .Loading => "Writing", .Success => "Done", .Error => "Something went wrong" }
+        text(mut v, "t", words, .Caption, mix(t.c.soft, t.c.danger, m.bad))
+        v.describe_live_polite()
+    }
+}
+
+/// Something the model ran: what, on what, and how it went. Opens to show `output`.
+pub fn tool_action_card<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, title: str, detail: str, output: str, status: design.Status, open: bool, move on_toggle: Msg) {
+    let m = status_mix(mut v, key, status)
+    let turn = on_off(mut v, "${key}~open", open, tempo.PANEL)
+    let st = v.style(ui.Style { clip_children: true, ..surface_style(t, .Solid, radius.M, 0.0) })
+    v.col(key, ui.Box { style: st }) { mut v =>
+        pressable(mut v, t, "head", title, design.PressSpec { w: .Fill, h: .Fixed(size.CONTROL_L), give: false, gap: space.S + 2.0, look: ui.Style { radius: radius.M } }, move on_toggle) { mut v, move f =>
+            icon(mut v, t, "icon", which, size.ICON_M, t.c.soft)
+            text(mut v, "title", title, .Label, t.c.ink)
+            v.decorative()
+            text(mut v, "detail", detail, .Mono, t.c.faint)
+            v.space()
+            status_glyph(mut v, t, "state", m, size.ICON_M - 1.0, t.c.accent, t.c.ok, t.c.danger)
+            icon_posed(mut v, t, "chevron", .ChevronDown, size.ICON_M, mix(t.c.faint, t.c.ink, f.hover), design.IconPose { turn: 180.0 * turn })
+        }
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        if visible(turn) && !output.is_empty() {
+            let lines = output.lines().len().to_f32()
+            let tall = lines * 18.0 + space.M + space.S
+            let show = v.style(ui.Style { clip_children: true, opacity: ui.clamp01(turn) })
+            v.col("output", ui.Box { h: .Fixed(tall * ui.clamp01(turn)), style: show }) { mut v =>
+                divider(mut v, t, "rule")
+                let ink = v.style(ui.Style { font: ui.Font { line_height: 18.0, ..Role.Mono.font() }, color: .Some(t.c.soft), pad: ui.Insets { left: space.M, top: space.S, right: space.M, bottom: space.S } })
+                v.text("t", output, ink)
+            }
+        }
+    }
+}
+
+/// What a [[chat_history_item]] shows.
+pub struct Chat { pub title: str, pub preview: str, pub when: str, pub people: Vec<str> = [] }
+
+/// A past conversation: its name, how it starts, who was in it and when. The box at its side picks
+/// it for doing something to several at once; the rest of the row opens it.
+pub fn chat_history_item<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, chat: design.Chat, selected: bool, picked: bool, move on_open: Msg, move on_pick: Msg) {
+    let on = on_off(mut v, "${key}~on", selected, tempo.STATE)
+    v.row(key, ui.Box { gap: space.S }) { mut v =>
+        check_mark(mut v, t, "pick", "Select ${chat.title}", picked, move on_pick)
+        pressable(mut v, t, "open", chat.title, design.PressSpec { w: .Fill, h: .Hug, pad: ui.Insets { left: space.S, top: space.S, right: space.S, bottom: space.S }, give: false, look: ui.Style { radius: radius.M, squircle: true, bg: .Some(t.c.accent_wash.scale_alpha(on)) } }, move on_open) { mut v, move _f =>
+            v.col("in", ui.Box { gap: 3.0 }) { mut v =>
+                text(mut v, "title", chat.title, .Label, t.c.ink)
+                v.decorative()
+                let st = v.style(ui.Style { font: Role.Caption.font(), color: .Some(t.c.soft) })
+                v.text_box("preview", chat.preview, .Fill, .Fixed(18.0), st)
+                v.row("foot", ui.Box { h: .Fixed(30.0), align: .End }) { mut v =>
+                    for i in 0..chat.people.len() { avatar(mut v, t, "a${i}", chat.people[i], 26.0) }
+                    v.space()
+                    text(mut v, "when", chat.when, .Caption, t.c.faint)
+                }
+            }
+        }
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+/// Past conversations, newest first, scrolling on their own with a hairline between each. Fill `body` with
+/// [[chat_history_item]].
+@inline
+pub fn conversation_list<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll(key, ui.Box { h: .Fill, gap: space.XS }) { mut v => body(mut v) }
+}
+
+/// Who is signed in, on a slate card at the foot of the sidebar, with one thing to do under the name.
+/// Folds to the face alone as `open` goes to 0.
+pub fn profile_card<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, name: str, handle: str, action: str, open: f32, move msg: Msg) {
+    let a = ui.clamp01(open * 2.0 - 1.0)
+    let st = v.style(ui.Style { bg: .Some(t.c.slate), radius: radius.XL - 2.0, squircle: true })
+    v.col(key, ui.Box { h: .Fixed(44.0 + 62.0 * open), gap: space.M, pad: ui.Insets.all(space.S + 2.0 * open), style: st }) { mut v =>
+        v.row("who", ui.Box { h: .Fixed(36.0), align: .Center, gap: space.S + 2.0 }) { mut v =>
+            avatar(mut v, t, "face", name, 28.0 + 6.0 * open)
+            if a > 0.0 {
+                let fade = v.style(ui.Style { opacity: a })
+                v.col("words", ui.Box { style: fade }) { mut v =>
+                    text(mut v, "name", name, .Label, t.c.on_slate)
+                    text(mut v, "handle", handle, .Caption, t.c.on_slate.with_alpha(0.82))
+                }
+            }
+        }
+        if a > 0.0 {
+            let rim = ui.GlassRim { width: 0.75, glow_spread: 8.0, glow: 0.05, sheen: 0.6, corner: 0.5 }
+            let look = ui.Style { bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.20 - 0.17 * t.dark)), border: .Some(ui.Color.from_rgb(0xffffffu32, 0.70 - 0.60 * t.dark)), border_w: size.HAIRLINE, glass: .Surface, glass_rim: .Some(rim), radius: 19.0, opacity: a }
+            pressable(mut v, t, "act", action, design.PressSpec { w: .Fill, h: .Fixed(38.0), pad: ui.Insets.all(3.0), gap: space.M, look }, move msg) { mut v, move f =>
+                let disc = v.style(ui.Style { bg: .Some(t.c.primary), corners: .Circle })
+                v.row("disc", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: disc }) { mut v => icon_posed(mut v, t, "i", .Sparkle, 15.0, t.c.on_primary, design.IconPose { turn: 90.0 * f.hover }) }
+                text(mut v, "t", action, .Label, t.c.on_slate)
+                v.decorative()
+            }
+        } else {
+            let _ = move msg
+        }
+    }
+}

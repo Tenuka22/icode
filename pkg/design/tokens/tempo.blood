@@ -1,0 +1,29 @@
+/// How things move. Every component picks a category by what the motion is for, never a duration.
+///
+/// These are springs, so a change of mind halfway keeps its speed instead of restarting. `enter`
+/// plays toward the larger value (showing, growing, turning on), `exit` toward the smaller one.
+namespace design.tempo
+
+/// A pointer arriving on, pressing or leaving a control.
+pub const FEEDBACK: motion.Token = motion.Token { enter: motion.Spring { duration: 0.14, bounce: 0.0 }, exit: motion.Spring { duration: 0.22, bounce: 0.0 } }
+/// Letting go of a press: quick down, a little life on the way back up.
+pub const PRESS: motion.Token = motion.Token { enter: motion.Spring { duration: 0.10, bounce: 0.0 }, exit: motion.Spring { duration: 0.28, bounce: 0.22 } }
+/// A control changing state: checked, selected, focused, loading, done.
+pub const STATE: motion.Token = motion.Token { enter: motion.Spring { duration: 0.24, bounce: 0.0 }, exit: motion.Spring { duration: 0.20, bounce: 0.0 } }
+/// Panels resizing, sidebars folding, indicators travelling.
+pub const PANEL: motion.Token = motion.Token { enter: motion.Spring { duration: 0.34, bounce: 0.0 }, exit: motion.Spring { duration: 0.30, bounce: 0.0 } }
+/// Menus, dialogs and toasts arriving over the page.
+pub const MODAL: motion.Token = motion.Token { enter: motion.Spring { duration: 0.28, bounce: 0.10 }, exit: motion.Spring { duration: 0.18, bounce: 0.0 } }
+/// One moment worth noticing: a check landing, a bell ringing, a prompt leaving.
+pub const EMPHASIS: motion.Token = motion.Token { enter: motion.Spring { duration: 0.55, bounce: 0.0 }, exit: motion.Spring { duration: 0.55, bounce: 0.0 } }
+/// The page background and every color changing theme.
+pub const THEME: motion.Token = motion.Token { enter: motion.Spring { duration: 0.50, bounce: 0.0 }, exit: motion.Spring { duration: 0.50, bounce: 0.0 } }
+/// A tooltip waiting to see whether the pointer stays.
+pub const HINT: motion.Token = motion.Token { enter: motion.Spring { duration: 0.70, bounce: 0.0 }, exit: motion.Spring { duration: 0.12, bounce: 0.0 } }
+
+/// Distances, in points, and scales that go with them.
+pub const SLIDE: f32 = 8.0
+pub const PRESS_SCALE: f32 = 0.97
+pub const ENTER_SCALE: f32 = 0.96
+/// How long a toast stays, in milliseconds.
+pub const TOAST_MS: i64 = 4000

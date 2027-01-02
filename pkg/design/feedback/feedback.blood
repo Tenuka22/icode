@@ -1,0 +1,149 @@
+/// Telling the user what is going on: progress, notices, toasts and dialogs.
+namespace design
+
+/// How far along something is, from 0 to 1. The fill glides to each new value.
+pub fn progress_bar<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: f32, width: f32, tone: design.Tone) {
+    let now = ui.clamp01(v.spring("${key}~value", ui.clamp01(value), tempo.PANEL))
+    let warm = ui.Gradient { from: t.c.art_cool, to: t.c.art_core }
+    let track = v.style(ui.Style { bg: .Some(t.c.line_strong.scale_alpha(0.6)), corners: .Capsule, clip_children: true })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(6.0), style: track }) { mut v =>
+        let fill = v.style(if tone is .Accent { ui.Style { gradient: .Some(warm), corners: .Capsule } } else { ui.Style { bg: .Some(t.tone(tone)), corners: .Capsule } })
+        v.rect("fill", ui.Box { w: .Fixed(width * now), h: .Fill, style: fill })
+    }
+    v.describe_click_label(label)
+    v.describe_range(value, 0.0, 1.0, false, false)
+}
+
+/// A spinner with a word beside it, for waits with no known end.
+pub fn loading_indicator<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: space.S }) { mut v =>
+        spinner(mut v, "spin", size.ICON_M, t.c.accent)
+        if !words.is_empty() { text(mut v, "t", words, .Label, t.c.soft) }
+        v.describe_live_polite()
+    }
+}
+
+/// A bar standing in for text that has not arrived. Breathes on the GPU, without running `draw`.
+pub fn skeleton<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, w: f32, h: f32) {
+    v.canvas(key, ui.Size { w, h }) { mut c, _ =>
+        let st = ui.canvas.StrokeStyle { width: h, ink: t.c.line_strong, caps: ui.CAP_ROUND, drift: .Breathe { period_ns: 1_600_000_000, low: 0.35 } }
+        c.line(ui.canvas.Pt.new(h * 0.5, h * 0.5), ui.canvas.Pt.new(std.num.max<f32>(h * 0.5 + 0.1, w - h * 0.5), h * 0.5), st)
+    }
+    v.decorative()
+}
+
+/// What to show where there is nothing yet: why, and in `body` what to do about it.
+@inline
+pub fn empty_state<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, which: design.Icon, title: str, detail: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: space.M, align: .Center, pad: ui.Insets.all(space.XL) }) { mut v =>
+        icon_art(mut v, t, "icon", which, 44.0, design.IconPose {})
+        text(mut v, "title", title, .Heading, t.c.ink)
+        text(mut v, "detail", detail, .Body, t.c.soft)
+        body(mut v)
+    }
+}
+
+fn tone_icon(tone: design.Tone) -> design.Icon {
+    match tone { .Neutral | .Accent => .Info, .Ok => .CheckCircle, .Warn => .Warning, .Danger => .Alert }
+}
+
+/// A notice that belongs to a page and stays until dealt with.
+pub fn notification<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, title: str, detail: str, tone: design.Tone, move on_dismiss: Msg) {
+    let st = v.style(ui.Style { bg: .Some(mix(t.c.surface, t.tone(tone), 0.07)), border: .Some(t.tone(tone).with_alpha(0.35)), border_w: size.HAIRLINE, radius: radius.M, squircle: true, fade_enter: true, fade_exit: true, enter_dy: -tempo.SLIDE })
+    v.row(key, ui.Box { gap: space.M, pad: ui.Insets { left: space.L, top: space.M, right: space.S, bottom: space.M }, style: st }) { mut v =>
+        icon(mut v, t, "icon", tone_icon(tone), size.ICON_L - 2.0, t.tone(tone))
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            text(mut v, "title", title, .Label, t.c.ink)
+            if !detail.is_empty() { text(mut v, "detail", detail, .Caption, t.c.soft) }
+        }
+        close_button(mut v, t, "x", "Dismiss", move on_dismiss)
+        v.describe_live_polite()
+    }
+}
+
+/// A cross that turns as it is pressed.
+pub fn close_button<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, move msg: Msg) {
+    pressable(mut v, t, key, label, design.PressSpec { w: .Fixed(size.CONTROL_S), h: .Fixed(size.CONTROL_S), pad: ui.Insets.zero(), justify: .Center, look: ui.Style { radius: radius.S + 1.0 } }, move msg) { mut v, move f =>
+        icon_posed(mut v, t, "i", .Close, size.ICON_S + 1.0, mix(t.c.faint, t.c.ink, f.hover), design.IconPose { turn: 90.0 * f.press })
+    }
+}
+
+fn toast_tone(x: ui.kit.ToastTone) -> design.Tone {
+    match x.to_feedback() { .Info => .Accent, .Ok => .Ok, .Warn => .Warn, .Danger => .Danger }
+}
+
+/// Short messages stacked in the bottom corner. Queue them in a `ui.kit.ToastQueue`, and after
+/// `tempo.TOAST_MS` send the message that dismisses each. They rise in, fade out, and close ranks.
+/// Declare this after [[app_shell]].
+@inline
+pub fn toasts<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, items: [ui.kit.ToastItem], on_dismiss: |u64| -> Msg) {
+    let pass = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.row(key, ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(space.XL), style: pass }) { mut v =>
+        v.col("stack", ui.Box { w: .Fixed(340.0), h: .Fill, justify: .End, gap: space.S }) { mut v =>
+            for i in 0..items.len() {
+                let tone = toast_tone(items[i].tone)
+                let st = v.style(ui.Style { overlay: true, blocks_input: false, frost: 1.0, fade_enter: true, fade_exit: true, enter_dy: tempo.SLIDE * 2.0, animate: true, transition: .Curve(tempo.MODAL.enter), ..surface_style(t, .Raised, radius.L, 0.0) })
+                v.row_ix(items[i].id, ui.Box { gap: space.M, align: .Center, pad: ui.Insets { left: space.L, top: space.M, right: space.S, bottom: space.M }, style: st }) { mut v =>
+                    icon(mut v, t, "icon", tone_icon(tone), size.ICON_L - 2.0, t.tone(tone))
+                    v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                        text(mut v, "title", items[i].title, .Label, t.c.ink)
+                        if !items[i].detail.is_empty() { text(mut v, "detail", items[i].detail, .Caption, t.c.soft) }
+                    }
+                    if items[i].dismissible { close_button(mut v, t, "x", "Dismiss", on_dismiss(items[i].id)) }
+                    v.describe_live_polite()
+                }
+            }
+        }
+    }
+}
+
+/// A box over a dimmed window that keeps the keyboard until it closes. Escape or a click outside
+/// sends `on_close`. Declare it after [[app_shell]], and always, open or not: it has to be there
+/// while closed to animate the way in and out.
+@inline
+pub fn modal<Msg: std.Clone>(mut v: ui.View<Msg>, t: design.Theme, key: str, open: bool, width: f32, move on_close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let amount = on_off(mut v, "${key}~open", open, tempo.MODAL)
+    if !visible(amount) { return }
+    let shade = ui.clamp01(amount)
+    let st = v.style(ui.Style { overlay: true, blocks_input: open, bg: .Some(t.c.scrim.scale_alpha(shade)) })
+    v.stack(key, ui.Box { h: .Fill, style: st }) { mut v =>
+        if open {
+            v.key(.Escape, ui.Mods {}, on_close.clone())
+            v.rect("outside", ui.Box { h: .Fill })
+            v.on_click(on_close.clone())
+            v.decorative()
+        }
+        v.row("across", ui.Box { h: .Fill, justify: .Center, align: .Center, pad: ui.Insets.all(space.XL) }) { mut v =>
+            let box = v.style(ui.Style {
+                overlay: true, blocks_input: open, frost: 1.0, opacity: shade
+                scale: tempo.ENTER_SCALE + (1.0 - tempo.ENTER_SCALE) * amount
+                ..surface_style(t, .Raised, radius.XL, 0.0)
+            })
+            v.col("box", ui.Box { w: .Fixed(width), gap: space.L, pad: ui.Insets.all(space.XL), style: box }) { mut v =>
+                v.describe_dialog()
+                body(mut v)
+            }
+        }
+    }
+}
+
+/// A [[modal]] with a title, a line of explanation and a close button. Put the buttons in `body`.
+@inline
+pub fn dialog<Msg: std.Clone>(mut v: ui.View<Msg>, t: design.Theme, key: str, open: bool, title: str, detail: str, move on_close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let close = on_close.clone()
+    modal(mut v, t, key, open, size.DIALOG, move on_close) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            heading(mut v, t, "title", title, .Title)
+            v.space()
+            close_button(mut v, t, "x", "Close", close.clone())
+        }
+        text(mut v, "detail", detail, .Body, t.c.soft)
+        body(mut v)
+    }
+}
+
+/// The buttons at the foot of a dialog, against its right edge.
+@inline
+pub fn actions<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { justify: .End, gap: space.S, align: .Center }) { mut v => body(mut v) }
+}

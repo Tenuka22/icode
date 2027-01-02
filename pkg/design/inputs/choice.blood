@@ -1,0 +1,94 @@
+/// Controls for picking: checkbox, radio button and switch.
+namespace design
+
+@derive(Copy)
+pub struct ChoiceSpec { pub disabled: bool = false, pub invalid: bool = false }
+
+const MARK: f32 = 18.0
+
+fn choice_press(spec: design.ChoiceSpec) -> design.PressSpec {
+    design.PressSpec { h: .Fixed(size.CONTROL_S + space.XS), pad: ui.Insets.xy(space.S - 2.0, 0.0), gap: space.S + 2.0, disabled: spec.disabled, look: ui.Style { radius: radius.S + 2.0 }, give: false }
+}
+
+fn choice_edge(t: design.Theme, spec: design.ChoiceSpec, on: f32, f: design.Feel) -> ui.Color {
+    let rest = if spec.invalid { t.c.danger } else { mix(t.c.line_strong, t.c.soft, f.hover) }
+    mix(rest, t.c.accent, on)
+}
+
+/// A box that is on, off or, for a parent of some of each, mixed. The mark grows in and turns
+/// upright as it lands.
+pub fn checkbox<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, state: ui.kit.CheckState, spec: design.ChoiceSpec, move msg: Msg) {
+    let on = on_off(mut v, "${key}~on", !(state is .Unchecked), tempo.MODAL)
+    let some = on_off(mut v, "${key}~some", state is .Indeterminate, tempo.STATE)
+    pressable(mut v, t, key, label, choice_press(spec), move msg) { mut v, move f =>
+        let st = v.style(ui.Style {
+            bg: .Some(mix(t.c.surface, t.c.accent, on)), border: .Some(choice_edge(t, spec, on, f)), border_w: 1.5
+            radius: radius.S - 1.0, squircle: true, scale: 1.0 - 0.12 * f.press
+        })
+        v.stack("box", ui.Box { w: .Fixed(MARK), h: .Fixed(MARK), pad: ui.Insets.all(2.0), style: st }) { mut v =>
+            v.decorative()
+            if visible(on) {
+                icon_posed(mut v, t, "check", .Check, MARK - 4.0, t.c.on_accent, design.IconPose { scale: 0.3 + 0.7 * on, turn: -35.0 * (1.0 - on), opacity: on * (1.0 - some) })
+                icon_posed(mut v, t, "dash", .Minus, MARK - 4.0, t.c.on_accent, design.IconPose { scale: 0.3 + 0.7 * on, opacity: on * some })
+            }
+        }
+        text(mut v, "label", label, .Body, t.c.ink)
+        v.decorative()
+    }
+    v.describe_switch(state is .Checked)
+    if state is .Indeterminate { v.describe(0u8, "mixed") }
+}
+
+/// A checkbox with no words beside it, for the start of a row.
+pub fn check_mark<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, checked: bool, move msg: Msg) {
+    let on = on_off(mut v, "${key}~on", checked, tempo.MODAL)
+    pressable(mut v, t, key, label, design.PressSpec { w: .Fixed(26.0), h: .Fixed(34.0), pad: ui.Insets.zero(), justify: .Center, look: ui.Style { radius: radius.S }, veil: false }, move msg) { mut v, move f =>
+        let st = v.style(ui.Style { bg: .Some(mix(t.c.surface, t.c.accent, on)), border: .Some(mix(mix(t.c.line_strong, t.c.soft, f.hover), t.c.accent, on)), border_w: 1.25, radius: radius.S - 1.0 })
+        v.stack("box", ui.Box { w: .Fixed(MARK), h: .Fixed(MARK), pad: ui.Insets.all(2.0), style: st }) { mut v =>
+            v.decorative()
+            if visible(on) { icon_posed(mut v, t, "check", .Check, MARK - 4.0, t.c.on_accent, design.IconPose { scale: 0.3 + 0.7 * on, turn: -35.0 * (1.0 - on), opacity: on }) }
+        }
+    }
+    v.describe_switch(checked)
+}
+
+/// One of a set. The dot grows from the middle.
+pub fn radio<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, checked: bool, spec: design.ChoiceSpec, move msg: Msg) {
+    let on = on_off(mut v, "${key}~on", checked, tempo.MODAL)
+    pressable(mut v, t, key, label, choice_press(spec), move msg) { mut v, move f =>
+        let st = v.style(ui.Style {
+            bg: .Some(mix(t.c.surface, t.c.accent, on)), border: .Some(choice_edge(t, spec, on, f)), border_w: 1.5
+            corners: .Circle, scale: 1.0 - 0.12 * f.press
+        })
+        v.row("ring", ui.Box { w: .Fixed(MARK), h: .Fixed(MARK), align: .Center, justify: .Center, style: st }) { mut v =>
+            v.decorative()
+            let dot = v.style(ui.Style { bg: .Some(t.c.on_accent), corners: .Circle, opacity: on, scale: on })
+            v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: dot })
+        }
+        text(mut v, "label", label, .Body, t.c.ink)
+        v.decorative()
+    }
+    v.describe_radio(checked)
+}
+
+/// On or off, taking effect at once. The thumb slides while the track fills, and stretches under a
+/// press to show which way it will go.
+pub fn switch<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, checked: bool, spec: design.ChoiceSpec, move msg: Msg) {
+    let at = on_off(mut v, "${key}~on", checked, tempo.STATE)
+    pressable(mut v, t, key, label, design.PressSpec { w: .Fill, h: .Fixed(size.CONTROL_M), ..choice_press(spec) }, move msg) { mut v, move f =>
+        text(mut v, "label", label, .Body, t.c.ink)
+        v.decorative()
+        v.space()
+        let w: f32 = 40.0
+        let h: f32 = 24.0
+        let thumb = h - 6.0 + 5.0 * f.press
+        let off = mix(t.c.line_strong, t.c.soft, 0.35 * f.hover)
+        let st = v.style(ui.Style { bg: .Some(mix(off, t.c.accent, at)), corners: .Capsule })
+        v.row("track", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: 3.0 + at * (w - 6.0 - thumb), top: 3.0, right: 0.0, bottom: 3.0 }, style: st }) { mut v =>
+            v.decorative()
+            let knob = v.style(ui.Style { bg: .Some(mix(ui.Color.from_rgb(0xffffffu32, 1.0), t.c.on_accent, at)), corners: .Capsule, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.22 })
+            v.rect("thumb", ui.Box { w: .Fixed(thumb), h: .Fixed(h - 6.0), style: knob })
+        }
+    }
+    v.describe_switch(checked)
+}

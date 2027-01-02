@@ -1,0 +1,108 @@
+/// Moving between views of one thing: tabs, breadcrumbs, a row of links, and the bar over a page.
+namespace design
+
+@derive(Copy, Eq, Show)
+pub enum TabKind {
+    /// A raised pill in a sunken track, for two to five short choices.
+    Segmented
+    /// A line under the words, for sections of a page.
+    Underline
+}
+
+/// One tab. [[tabs]] makes them; use it alone only inside a row of your own, with that row's `tag`.
+pub fn tab_item<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, kind: design.TabKind, selected: bool, tag: str, move msg: Msg) {
+    let on = on_off(mut v, "${key}~on", selected, tempo.STATE)
+    let seg = kind is .Segmented
+    pressable(mut v, t, key, label, design.PressSpec { h: .Fixed(if seg { 30.0 } else { size.CONTROL_M + 2.0 }), pad: ui.Insets.zero(), give: false, look: ui.Style { radius: t.c.corner(30.0) } }, move msg) { mut v, move f =>
+        v.stack("in", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+            if selected && seg { pill(mut v, tag, mix(t.c.surface, t.c.raised, t.dark), ui.Color.clear(), t.c.corner(30.0), t.c.shadow) }
+            if selected && !seg {
+                v.col("foot", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.xy(space.M, 0.0) }) { mut v =>
+                    let st = v.style(ui.Style { bg: .Some(t.c.accent), corners: .Capsule })
+                    v.rect("line", ui.Box { h: .Fixed(2.5), style: st })
+                    v.shared(tag)
+                    v.decorative()
+                }
+            }
+            v.row("face", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(if seg { 14.0 } else { space.M }, 0.0) }) { mut v =>
+                text(mut v, "label", label, .Label, mix(mix(t.c.soft, t.c.ink, f.hover), t.c.ink, on))
+                v.decorative()
+            }
+        }
+    }
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+/// A row of tabs. The indicator stretches from the old tab to the new one.
+pub fn tabs<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, labels: [str], selected: u64, kind: design.TabKind, pick: |u64| -> Msg) {
+    let seg = kind is .Segmented
+    let tag = "tabs-${v.scope_id().child(key).bits}"
+    let look = if seg { ui.Style { bg: .Some(t.c.sunken), radius: t.c.corner(36.0) } } else { ui.Style {} }
+    let st = v.style(look)
+    v.col(key, ui.Box { w: if seg { .Hug } else { .Fill } }) { mut v =>
+        v.row("row", ui.Box { w: .Hug, gap: if seg { 2.0 } else { space.XS }, pad: if seg { ui.Insets.all(3.0) } else { ui.Insets.zero() }, style: st }) { mut v =>
+            for i in 0..labels.len() { tab_item(mut v, t, "t${i}", labels[i], kind, i == selected, tag, pick(i)) }
+        }
+        if !seg { divider(mut v, t, "rule") }
+    }
+}
+
+/// What the selected tab shows. Fades in with a small rise when `selected` changes; the old
+/// contents leave at once, so the page never holds both and never jumps.
+@inline
+pub fn tab_panel<Msg>(mut v: ui.View<Msg>, key: str, selected: u64, gap: f32, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { fade_enter: true, enter_dy: tempo.SLIDE, transition: .Curve(tempo.STATE.enter) })
+    v.col_at(key, selected, ui.Box { h, gap, style: st }) { mut v => body(mut v) }
+}
+
+/// Where this page sits. Every part but the last goes somewhere.
+pub fn breadcrumbs<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, parts: [str], pick: |u64| -> Msg) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+        for i in 0..parts.len() {
+            if i > 0 { icon(mut v, t, "s${i}", .ChevronRight, size.ICON_S, t.c.faint) }
+            if i + 1 == parts.len() {
+                v.row("p${i}", ui.Box { w: .Hug, h: .Fixed(size.CONTROL_S), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => text(mut v, "t", parts[i], .Label, t.c.ink) }
+            } else {
+                pressable(mut v, t, "p${i}", parts[i], design.PressSpec { h: .Fixed(size.CONTROL_S), pad: ui.Insets.xy(6.0, 0.0), look: ui.Style { radius: radius.S } }, pick(i)) { mut v, move f =>
+                    text(mut v, "t", parts[i], .Label, mix(t.c.faint, t.c.ink, f.hover))
+                    v.decorative()
+                }
+            }
+        }
+    }
+}
+
+/// A place in a [[navigation_menu]].
+pub struct NavItem { pub label: str, pub icon: design.Icon }
+
+/// A short row of places across the top of a window, for apps without a sidebar.
+pub fn navigation_menu<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, items: [design.NavItem], selected: u64, pick: |u64| -> Msg) {
+    let tag = "nav-${v.scope_id().child(key).bits}"
+    v.row(key, ui.Box { w: .Hug, gap: space.XS }) { mut v =>
+        for i in 0..items.len() {
+            let on = on_off(mut v, "i${i}~on", i == selected, tempo.STATE)
+            pressable(mut v, t, "i${i}", items[i].label, design.PressSpec { pad: ui.Insets.zero(), give: false }, pick(i)) { mut v, move f =>
+                v.stack("in", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                    if i == selected { pill(mut v, tag, t.c.raised, ui.Color.clear(), t.c.corner(size.CONTROL_M), t.c.shadow) }
+                    v.row("face", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: space.S, pad: ui.Insets.xy(space.M, 0.0) }) { mut v =>
+                        let ink = mix(mix(t.c.soft, t.c.ink, f.hover), t.c.accent, on)
+                        icon_posed(mut v, t, "icon", items[i].icon, size.ICON_M, ink, design.IconPose { scale: 1.0 + 0.18 * swell(on) })
+                        text(mut v, "label", items[i].label, .Label, ink)
+                        v.decorative()
+                    }
+                }
+            }
+            v.describe(if i == selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+    }
+}
+
+/// The bar over a page: its name on the left and whatever `body` adds on the right.
+@inline
+pub fn top_bar<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Fixed(size.TOP_BAR), align: .Center, gap: space.S }) { mut v =>
+        heading(mut v, t, "title", title, .Heading)
+        v.space()
+        body(mut v)
+    }
+}

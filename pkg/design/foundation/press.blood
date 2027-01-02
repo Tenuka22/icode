@@ -1,0 +1,115 @@
+/// The press target under every clickable thing. Buttons, list rows, tabs, cards and menu items are
+/// all one of these with different contents, so they hover, press, focus and disable alike.
+namespace design
+
+@derive(Copy)
+pub struct PressSpec {
+    pub w: ui.Sizing = .Hug
+    pub h: ui.Sizing = .Fixed(size.CONTROL_M)
+    pub pad: ui.Insets = ui.Insets.xy(space.M, 0.0)
+    pub gap: f32 = space.S
+    pub justify: ui.Justify = .Start
+    pub align: ui.Align = .Center
+    /// How it looks at rest. Hovering and pressing lay the theme's veils over `bg`, unless `veil` is off.
+    pub look: ui.Style = ui.Style { radius: 18.0 }
+    /// Whether pressing shrinks it a little. Off for full-width rows, where it reads as a wobble.
+    pub give: bool = true
+    /// Off for a surface that answers the pointer some other way, such as a card that rises.
+    pub veil: bool = true
+    pub disabled: bool = false
+    /// Sends nothing for now, without looking disabled: a button whose work is under way.
+    pub inert: bool = false
+}
+
+/// A row that sends `msg` when clicked, or when focused and Enter or Space is pressed. `label` is
+/// what a screen reader says. `body` gets the [[Feel]], for contents that answer the pointer too.
+/// A disabled one sends nothing and takes no focus.
+@inline
+pub fn pressable<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, spec: design.PressSpec, move msg: Msg, body: |mut ui.View<Msg>, move design.Feel| -> ()) {
+    let f = feel(mut v, t, key, !spec.disabled && !spec.inert)
+    let off = on_off(mut v, "${key}~off", spec.disabled, tempo.STATE)
+    let st = v.style(ui.Style {
+        bg: .Some(if spec.veil { f.over(t, spec.look.bg ?? ui.Color.clear()) } else { spec.look.bg ?? ui.Color.clear() })
+        scale: if spec.give { f.scale() } else { 1.0 }
+        opacity: spec.look.opacity * (1.0 - 0.58 * off)
+        ..spec.look
+    })
+    v.row(key, ui.Box { w: spec.w, h: spec.h, gap: spec.gap, pad: spec.pad, justify: spec.justify, align: spec.align, style: st }) { mut v =>
+        if spec.disabled || spec.inert {
+            let _ = move msg
+            v.describe(ui.DISABLED, "")
+        } else {
+            v.on_click(move msg)
+        }
+        v.describe_click_label(label)
+        if t.pose == .Some(.Focus) { ring(mut v, t, spec) }
+        body(mut v, move f)
+    }
+}
+
+/// The focus ring pkg/ui draws around a focused control, for showing that state without focus.
+/// Only a fixed-size control can show it: a mark has to know its rectangle.
+fn ring<Msg>(mut v: ui.View<Msg>, t: design.Theme, spec: design.PressSpec) {
+    if spec.w is .Fixed { pt: w } && spec.h is .Fixed { pt: h } {
+        let out: f32 = 3.5
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(-out, -out, w + 2.0 * out, h + 2.0 * out), fill: ui.Color.clear()
+            radius: spec.look.radius + out, border_w: 1.5, border_color: t.c.ink.with_alpha(0.8)
+        })
+    }
+}
+
+/// What a color is saying.
+@derive(Copy, Eq, Show)
+pub enum Tone { Neutral, Accent, Ok, Warn, Danger }
+
+pub fn Theme.tone(t: design.Theme, tone: design.Tone) -> ui.Color {
+    match tone {
+        .Neutral => t.c.soft
+        .Accent => t.c.accent
+        .Ok => t.c.ok
+        .Warn => t.c.warn
+        .Danger => t.c.danger
+    }
+}
+
+/// `tone` as a faint fill that its own text stays readable on.
+pub fn Theme.wash(t: design.Theme, tone: design.Tone) -> ui.Color {
+    if tone is .Neutral { return t.c.hover }
+    mix(t.c.surface, t.tone(tone), 0.13 + 0.07 * t.dark)
+}
+
+/// The three ways an operation ends up showing over a control, each fading on its own.
+@derive(Copy)
+pub struct StatusMix { pub busy: f32, pub ok: f32, pub bad: f32 }
+
+pub fn status_mix<Msg>(mut v: ui.View<Msg>, key: str, status: design.Status) -> design.StatusMix {
+    design.StatusMix {
+        busy: on_off(mut v, "${key}~busy", status is .Loading, tempo.STATE)
+        ok: on_off(mut v, "${key}~ok", status is .Success, tempo.MODAL)
+        bad: on_off(mut v, "${key}~bad", status is .Error, tempo.MODAL)
+    }
+}
+
+/// How much of the control's own face is hidden.
+pub fn StatusMix.cover(m: design.StatusMix) -> f32 { ui.clamp01(std.num.max<f32>(m.busy, std.num.max<f32>(m.ok, m.bad))) }
+
+/// Spinner, check or cross, whichever the mix shows, in one square so nothing around it moves.
+pub fn status_glyph<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, m: design.StatusMix, side: f32, busy: ui.Color, ok: ui.Color, bad: ui.Color) {
+    v.stack(key, ui.Box.fixed(side, side)) { mut v =>
+        v.decorative()
+        if visible(m.busy) { spinner(mut v, "busy", side, busy.scale_alpha(m.busy)) }
+        if visible(m.ok) { icon_posed(mut v, t, "ok", .Check, side, ok, design.IconPose { scale: 0.4 + 0.6 * m.ok, turn: -40.0 * (1.0 - m.ok), opacity: m.ok }) }
+        if visible(m.bad) { icon_posed(mut v, t, "bad", .Close, side, bad, design.IconPose { scale: 0.4 + 0.6 * m.bad, turn: 90.0 * (1.0 - m.bad), opacity: m.bad }) }
+    }
+}
+
+/// An arc that turns on the GPU's own clock: a spinning window redraws without running `draw`.
+pub fn spinner<Msg>(mut v: ui.View<Msg>, key: str, side: f32, color: ui.Color) {
+    v.canvas(key, ui.Size { w: side, h: side }) { mut c, _ =>
+        let w = std.num.max<f32>(1.5, side * 0.11)
+        let st = ui.canvas.StrokeStyle { width: w, ink: color, caps: ui.CAP_ROUND, drift: .Spin { rad_per_s: 6.0 } }
+        c.arc(ui.canvas.Pt.new(side * 0.5, side * 0.5), side * 0.5 - w, 0.0, motion.TAU * 0.7, st)
+    }
+    v.decorative()
+}

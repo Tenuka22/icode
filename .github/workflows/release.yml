@@ -15,15 +15,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Clang
-        run: sudo apt-get update && sudo apt-get install -y clang-16 lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
 
+      # The version in workspace.blood. Newer releases refuse to switch back to it, so install it directly.
       - name: Install Blood
         run: |
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh | sh -s -- --version 0.0.25
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Pin toolchain
-        run: blood toolchain install 0.0.25 && blood toolchain use 0.0.25
+      - name: Fetch packages
+        run: blood pkg fetch
 
       - name: Check and test
         run: |

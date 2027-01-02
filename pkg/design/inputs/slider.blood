@@ -1,0 +1,56 @@
+namespace design
+
+@derive(Copy)
+pub struct SliderSpec {
+    pub min: f32 = 0.0
+    pub max: f32 = 1.0
+    /// What an arrow key moves by, and what dragging snaps to.
+    pub step: f32 = 0.05
+    pub width: f32 = 220.0
+    pub disabled: bool = false
+}
+
+fn SliderSpec.snap(s: design.SliderSpec, x: f32) -> f32 {
+    let held = std.num.max<f32>(s.min, std.num.min<f32>(s.max, x))
+    if !(s.step > 0.0) { return held }
+    std.num.min<f32>(s.max, s.min + std.f32.round((held - s.min) / s.step) * s.step)
+}
+
+/// A value on a line, set by dragging, by clicking the line, or with the arrow, Home and End keys.
+/// The thumb follows the pointer exactly and only springs when the app moves it.
+pub fn slider<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, value: f32, spec: design.SliderSpec, on_change: |f32| -> Msg) {
+    let f = feel(mut v, t, key, !spec.disabled)
+    let span = spec.max - spec.min
+    let r = if span > 0.0 { ui.clamp01((value - spec.min) / span) } else { 0.0 }
+    let side: f32 = 18.0
+    let line: f32 = 4.0 + 2.0 * f.hover
+    let at = r * (spec.width - side)
+    let st = v.style(ui.Style { opacity: if spec.disabled { 0.42 } else { 1.0 }, radius: radius.S })
+    v.stack(key, ui.Box { w: .Fixed(spec.width), h: .Fixed(size.CONTROL_S), style: st }) { mut v =>
+        let mid = (size.CONTROL_S - line) * 0.5
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid, spec.width, line), fill: t.c.line_strong, radius: line * 0.5 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, mid, at + side * 0.5, line), fill: t.c.accent, radius: line * 0.5 })
+        v.row("rail", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: at, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            let knob = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), corners: .Circle, border_w: 1.0, border: .Some(t.c.line), shadow_blur: 5.0, shadow_dy: 1.0, shadow_alpha: 0.24, scale: 1.0 + 0.10 * f.hover + 0.08 * f.press })
+            v.rect("thumb", ui.Box { w: .Fixed(side), h: .Fixed(side), style: knob })
+        }
+    }
+    v.describe_click_label(label)
+    v.describe_range(value, spec.min, spec.max, !spec.disabled, true)
+    if spec.disabled {
+        v.describe(ui.DISABLED, "")
+        return
+    }
+    v.on_drag { ev =>
+        if ev.kind is .Cancel || !(ev.rect.w > side) { return .None }
+        let to = spec.snap(spec.min + span * ui.clamp01((ev.x - ev.rect.x - side * 0.5) / (ev.rect.w - side)))
+        if to == value { .None } else { .Some(on_change(to)) }
+    }
+    v.on_key(.Left, ui.Mods {}, on_change(spec.snap(value - spec.step)))
+    v.on_key(.Down, ui.Mods {}, on_change(spec.snap(value - spec.step)))
+    v.on_key(.Right, ui.Mods {}, on_change(spec.snap(value + spec.step)))
+    v.on_key(.Up, ui.Mods {}, on_change(spec.snap(value + spec.step)))
+    v.on_key(.Home, ui.Mods {}, on_change(spec.min))
+    v.on_key(.End, ui.Mods {}, on_change(spec.max))
+}

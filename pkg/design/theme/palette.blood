@@ -1,0 +1,229 @@
+namespace design
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Light, Dark }
+
+pub fn Mode.flipped(m: design.Mode) -> design.Mode {
+    match m { .Light => .Dark, .Dark => .Light }
+}
+
+/// Every color in one theme, by what it is for. `mix` blends two of them, which is how a theme
+/// change fades: components only ever see a finished palette, so nothing can change out of step.
+@derive(Copy)
+pub struct Palette {
+    /// What lies behind the app's sheet: a flat sky that warms toward the bottom corners.
+    pub sky: ui.Color
+    pub peach: ui.Color
+    pub coral: ui.Color
+    /// The sheet everything sits on, letting a little of that through, and the sidebar's part of it.
+    pub canvas: ui.Color
+    pub side: ui.Color
+    /// The band of light across the top of the page. Clear in the light theme.
+    pub band_from: ui.Color
+    pub band_to: ui.Color
+    /// The artwork's two ends and its hot middle. Never used for text or controls.
+    pub art_cool: ui.Color
+    pub art_warm: ui.Color
+    pub art_core: ui.Color
+    /// The user's own card, and the text on it.
+    pub slate: ui.Color
+    pub on_slate: ui.Color
+    /// How round controls are: a share of the way from a tight corner to a full capsule.
+    pub round: f32
+    /// An opaque card, and what floats above the page: menus, dialogs, toasts.
+    pub surface: ui.Color
+    pub raised: ui.Color
+    /// The inside of fields, tracks and wells.
+    pub sunken: ui.Color
+    /// Glass: its tint, a denser tint for text-heavy panels, and the lit edge.
+    pub glass: ui.Color
+    pub glass_dense: ui.Color
+    pub rim: ui.Color
+    pub sheen: f32
+    pub wash: f32
+    /// Text and icons, strongest first. All three pass 4.5:1 on `canvas` and `surface`.
+    pub ink: ui.Color
+    pub soft: ui.Color
+    pub faint: ui.Color
+    pub line: ui.Color
+    pub line_strong: ui.Color
+    /// Laid over any surface under the pointer, and while pressed.
+    pub hover: ui.Color
+    pub press: ui.Color
+    /// The one strongest action on a screen.
+    pub primary: ui.Color
+    pub on_primary: ui.Color
+    /// Checked, focused and under way: ink again, since color here is only ever light.
+    pub accent: ui.Color
+    pub on_accent: ui.Color
+    pub accent_wash: ui.Color
+    pub ok: ui.Color
+    pub warn: ui.Color
+    pub danger: ui.Color
+    /// Success and danger as the fill of a whole button, and the text on either.
+    pub ok_fill: ui.Color
+    pub danger_fill: ui.Color
+    pub on_fill: ui.Color
+    pub scrim: ui.Color
+    pub shadow: f32
+}
+
+priv fn hex(rgb: u32, a: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(rgb, a) }
+
+/// Gray daylight with a warm horizon; white on near-white; black for whatever matters most.
+/// The neutrals are measured from HALO LAB's Seto, with its text grays darkened to stay readable.
+pub fn Palette.light() -> design.Palette {
+    design.Palette {
+        sky: hex(0xc8cccf)
+        peach: hex(0xedb48e)
+        coral: hex(0xfb8a6c)
+        canvas: hex(0xf5f6f6, 0.94)
+        side: hex(0xf4f5f5, 0.0)
+        band_from: hex(0x8b2e15, 0.0)
+        band_to: hex(0x8b2e15, 0.0)
+        art_cool: hex(0xb4b0cb)
+        art_warm: hex(0xe9a88f)
+        art_core: hex(0xff8350)
+        slate: hex(0xa3adb5)
+        on_slate: hex(0x10181f)
+        round: 1.0
+        surface: hex(0xffffff)
+        raised: hex(0xffffff)
+        sunken: hex(0xe9eaea)
+        glass: hex(0xffffff, 0.70)
+        glass_dense: hex(0xffffff, 0.86)
+        rim: hex(0xffffff, 1.0)
+        sheen: 0.5
+        wash: 0.0
+        ink: hex(0x0c151d)
+        soft: hex(0x5f6468)
+        faint: hex(0x6c7175)
+        line: hex(0x0c151d, 0.12)
+        line_strong: hex(0x0c151d, 0.26)
+        hover: hex(0x0c151d, 0.06)
+        press: hex(0x0c151d, 0.10)
+        primary: hex(0x0c151d)
+        on_primary: hex(0xffffff)
+        accent: hex(0x0c151d)
+        on_accent: hex(0xffffff)
+        accent_wash: hex(0x0c151d, 0.06)
+        ok: hex(0x17713f)
+        warn: hex(0x8a5300)
+        danger: hex(0xbc2a2a)
+        ok_fill: hex(0x17713f)
+        danger_fill: hex(0xbc2a2a)
+        on_fill: hex(0xffffff)
+        scrim: hex(0x14171c, 0.42)
+        shadow: 0.09
+    }
+}
+
+/// Warm charcoal under a band of red and orange light. The neutrals and the band are measured from
+/// Stephen Sowunmi's AI Workspace.
+///
+/// The GPU blends in linear light, where a little white goes a long way on black: these alphas
+/// look low but read like 5 to 15% in a design tool.
+pub fn Palette.dark() -> design.Palette {
+    design.Palette {
+        sky: hex(0x1a1713)
+        peach: hex(0x3a1f12)
+        coral: hex(0x5a2014)
+        canvas: hex(0x111010)
+        side: hex(0x1b1b18)
+        band_from: hex(0x80222a)
+        band_to: hex(0x8f3512)
+        art_cool: hex(0xa49fc4)
+        art_warm: hex(0xd98e74)
+        art_core: hex(0xff7a45)
+        slate: hex(0x2a2a27)
+        on_slate: hex(0xf2f2ef)
+        round: 0.45
+        surface: hex(0x191918)
+        raised: hex(0x222220)
+        sunken: hex(0x0d0d0d)
+        glass: hex(0x232321, 0.80)
+        glass_dense: hex(0x1c1c1b, 0.92)
+        rim: hex(0xfff4e6, 0.05)
+        sheen: 0.5
+        wash: 0.0
+        ink: hex(0xf4f4f1)
+        soft: hex(0xa9a9a4)
+        faint: hex(0x8b8b86)
+        line: hex(0xfff8ee, 0.020)
+        line_strong: hex(0xfff8ee, 0.085)
+        hover: hex(0xfff8ee, 0.014)
+        press: hex(0xfff8ee, 0.024)
+        primary: hex(0xf4f4f1)
+        on_primary: hex(0x141413)
+        accent: hex(0xf4f4f1)
+        on_accent: hex(0x141413)
+        accent_wash: hex(0xfff8ee, 0.009)
+        ok: hex(0x6fd39a)
+        warn: hex(0xf0b95a)
+        danger: hex(0xff8f8a)
+        ok_fill: hex(0x247a4b)
+        danger_fill: hex(0xc43c42)
+        on_fill: hex(0xffffff)
+        scrim: hex(0x000000, 0.60)
+        shadow: 0.45
+    }
+}
+
+pub fn mix(a: ui.Color, b: ui.Color, t: f32) -> ui.Color { ui.Color.mix_srgb(a, b, t) }
+
+priv fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * ui.clamp01(t) }
+
+/// `a` at 0, `b` at 1.
+pub fn Palette.mix(a: design.Palette, b: design.Palette, t: f32) -> design.Palette {
+    if !(t > 0.0) { return a }
+    if t >= 1.0 { return b }
+    // Text and its background trade lightness, so at a steady pace they would meet in the middle and
+    // the words would vanish. What is drawn on top crosses over quickly instead.
+    let q = ui.clamp01((t - 0.38) / 0.24)
+    design.Palette {
+        sky: mix(a.sky, b.sky, t)
+        peach: mix(a.peach, b.peach, t)
+        coral: mix(a.coral, b.coral, t)
+        canvas: mix(a.canvas, b.canvas, t)
+        side: mix(a.side, b.side, t)
+        band_from: mix(a.band_from, b.band_from, t)
+        band_to: mix(a.band_to, b.band_to, t)
+        art_cool: mix(a.art_cool, b.art_cool, t)
+        art_warm: mix(a.art_warm, b.art_warm, t)
+        art_core: mix(a.art_core, b.art_core, t)
+        slate: mix(a.slate, b.slate, t)
+        on_slate: mix(a.on_slate, b.on_slate, q)
+        round: lerp(a.round, b.round, t)
+        surface: mix(a.surface, b.surface, t)
+        raised: mix(a.raised, b.raised, t)
+        sunken: mix(a.sunken, b.sunken, t)
+        glass: mix(a.glass, b.glass, t)
+        glass_dense: mix(a.glass_dense, b.glass_dense, t)
+        rim: mix(a.rim, b.rim, t)
+        sheen: lerp(a.sheen, b.sheen, t)
+        wash: lerp(a.wash, b.wash, t)
+        ink: mix(a.ink, b.ink, q)
+        soft: mix(a.soft, b.soft, q)
+        faint: mix(a.faint, b.faint, q)
+        line: mix(a.line, b.line, q)
+        line_strong: mix(a.line_strong, b.line_strong, q)
+        hover: mix(a.hover, b.hover, q)
+        press: mix(a.press, b.press, q)
+        primary: mix(a.primary, b.primary, q)
+        on_primary: mix(a.on_primary, b.on_primary, q)
+        accent: mix(a.accent, b.accent, q)
+        on_accent: mix(a.on_accent, b.on_accent, q)
+        accent_wash: mix(a.accent_wash, b.accent_wash, t)
+        ok: mix(a.ok, b.ok, q)
+        warn: mix(a.warn, b.warn, q)
+        danger: mix(a.danger, b.danger, q)
+        ok_fill: mix(a.ok_fill, b.ok_fill, t)
+        danger_fill: mix(a.danger_fill, b.danger_fill, t)
+        on_fill: mix(a.on_fill, b.on_fill, t)
+        scrim: mix(a.scrim, b.scrim, t)
+        shadow: lerp(a.shadow, b.shadow, t)
+    }
+}
+
+/// The corner radius of a control `h` tall: a capsule in the light theme, tighter in the dark one.
+pub fn Palette.corner(c: design.Palette, h: f32) -> f32 { h * 0.5 * (0.30 + 0.70 * ui.clamp01(c.round)) }

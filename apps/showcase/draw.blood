@@ -1,0 +1,435 @@
+namespace showcase
+
+pub fn draw(s: showcase.App, t: design.Theme, mut v: ui.View<showcase.Msg>) {
+    let wide = v.width()
+    let spec = design.ShellSpec { sidebar: s.sidebar && wide > 900.0, panel: s.panel && s.page is .Workspace && wide > 1080.0, menu_open: !(s.menu is .Closed) }
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        design.app_shell(mut v, t, spec, .CloseMenu,
+            |mut v, move open| side(mut v, s, t, open),
+            |mut v| page(mut v, s, t, spec),
+            |mut v| history(mut v, s, t),
+        )
+        design.dialog(mut v, t, "dialog", s.dialog, "Delete this branch?", "feature/old-parser has 3 commits that are not on main. You cannot get them back.", .Dialog(false)) { mut v =>
+            design.actions(mut v, "actions") { mut v =>
+                design.button(mut v, t, "keep", "Keep it", design.ButtonSpec {}, .Dialog(false))
+                design.button(mut v, t, "delete", "Delete branch", design.ButtonSpec { kind: .Danger, icon: .Some(.Trash) }, .Confirm)
+            }
+        }
+        let (x, y): (f32, f32) = if s.menu is .Right { x, y } { (x, y) } else { (0.0, 0.0) }
+        design.context_menu(mut v, t, "context", s.menu is .Right { .. }, x, y, menu_items()) { i => .PickAction(i) }
+        design.toasts(mut v, t, "toasts", s.toasts.items()) { id => .DropToast(id) }
+    }
+}
+
+fn menu_items() -> Vec<design.MenuItem> {
+    [
+        design.MenuItem { label: "Rename", icon: .Some(.Edit), hint: "F2" },
+        design.MenuItem { label: "Copy link", icon: .Some(.Link), hint: "Ctrl L" },
+        design.MenuItem { label: "Move to archive", icon: .Some(.Archive), disabled: true },
+        design.MenuItem { label: "Delete", icon: .Some(.Trash), danger: true, divided: true },
+    ]
+}
+
+fn side(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme, open: f32) {
+    v.row("brand", ui.Box { h: .Fixed(40.0), align: .Center, gap: design.space.S + 2.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+        design.icon(mut v, t, "mark", .Terminal, 26.0, t.c.ink)
+        if open > 0.5 { design.text(mut v, "name", "icode", .Title, t.c.ink) }
+    }
+    v.spacer("gap", .Fill, .Fixed(design.space.L))
+    for i in 0..PAGES.len() {
+        let (p, icon) = PAGES[i]
+        design.sidebar_item(mut v, t, "p${i}", icon, p.title(), design.SideItemSpec { selected: s.page == p, open, badge: if p is .Feedback { s.rings } else { 0 } }, .Go(p))
+    }
+    v.space()
+    design.sidebar_item(mut v, t, "fold", .Sidebar, if s.sidebar { "Fold sidebar" } else { "Unfold sidebar" }, design.SideItemSpec { open }, .ToggleSidebar)
+    v.spacer("above", .Fill, .Fixed(design.space.S))
+    design.profile_card(mut v, t, "me", "Tenuka Silva", "@tenuka22", "Upgrade now", open, .Toast(.Info))
+}
+
+/// Sun and moon trade places with the theme, so the button always shows where it will take you.
+fn mode_button(mut v: ui.View<showcase.Msg>, t: design.Theme) {
+    design.pressable(mut v, t, "mode", if t.mode is .Dark { "Use the light theme" } else { "Use the dark theme" }, design.PressSpec { w: .Fixed(36.0), h: .Fixed(36.0), pad: ui.Insets.zero(), justify: .Center }, .FlipMode) { mut v, move f =>
+        design.icon_morph(mut v, t, "i", .Moon, .Sun, t.dark, design.size.ICON_M, design.mix(t.c.soft, t.c.ink, f.hover))
+    }
+}
+
+fn page(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme, spec: design.ShellSpec) {
+    design.top_bar(mut v, t, "bar", s.page.title()) { mut v =>
+        design.icon_button(mut v, t, "ring", "Notifications", .Bell, design.IconButtonSpec { gesture: .Ring, count: s.rings }, .Ring)
+        mode_button(mut v, t)
+        if s.page is .Workspace { design.icon_button(mut v, t, "panel", "Chat history", .Clock, design.IconButtonSpec { active: spec.panel, tip: .BelowEnd }, .TogglePanel) }
+    }
+    let side = design.size.SIDEBAR_RAIL + (if spec.sidebar { design.size.SIDEBAR - design.size.SIDEBAR_RAIL } else { 0.0 })
+    let room = std.num.min<f32>(v.width() - side - 24.0 - 64.0, 1000.0)
+    design.tab_panel(mut v, "view", page_ix(s.page), 0.0, .Fill) { mut v =>
+        match s.page {
+            .Workspace => workspace(mut v, s, t)
+            .Foundations => foundations(mut v, s, t, room)
+            .Controls => controls(mut v, s, t, room)
+            .Navigation => navigation(mut v, s, t, room)
+            .Feedback => feedback(mut v, s, t, room)
+            .Data => data(mut v, s, t, room)
+        }
+    }
+}
+
+fn page_ix(p: showcase.Page) -> u64 {
+    for i in 0..PAGES.len() { if PAGES[i].0 == p { return i } }
+    0
+}
+
+/// A named part of a page, set apart by space and a hairline rather than a box.
+@inline
+fn section(mut v: ui.View<showcase.Msg>, t: design.Theme, key: str, title: str, note: str, body: |mut ui.View<showcase.Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 20.0 }) { mut v =>
+        design.divider(mut v, t, "rule")
+        v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+            design.heading(mut v, t, "title", title, .Heading)
+            if !note.is_empty() { design.text(mut v, "note", note, .Caption, t.c.soft) }
+        }
+        body(mut v)
+    }
+}
+
+// ---- Workspace
+
+fn workspace(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme) {
+    v.col("ws", ui.Box { h: .Fill, gap: design.space.M, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: design.space.L } }) { mut v =>
+        v.scroll("talk", ui.Box { h: .Fill }) { mut v =>
+            design.container(mut v, "col", 660.0, design.space.XL) { mut v =>
+                if s.turns.len() == 0 { welcome(mut v, s, t) } else { conversation(mut v, s, t) }
+            }
+        }
+        design.container(mut v, "foot", design.size.READING, 0.0) { mut v => composer(mut v, s, t) }
+    }
+}
+
+fn welcome(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme) {
+    let left = design.pulse(mut v, "turn", s.blooms, design.tempo.THEME)
+    v.col("welcome", ui.Box { align: .Center, gap: design.space.S, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: design.space.L } }) { mut v =>
+        design.bloom(mut v, t, "art", 176.0, 1.0 - 0.35 * design.swell(left), -90.0 * left)
+        v.on_click(.Bloom)
+        v.describe_click_label("Turn the flower")
+        design.heading(mut v, t, "hi", "Welcome, Tenuka!", .Display)
+        design.text(mut v, "sub", "How can I help you today?", .Body, t.c.soft)
+    }
+    let cards: [(design.Icon, str, str); 3] = [
+        (.Star, "Write a test", "Cover what changed since main"), (.Edit, "Improve a prompt", "Make your question easier to answer"), (.Palette, "Explore the code", "See how the packages fit together"),
+    ]
+    v.grid("cards", ui.Box { gap: design.space.L }, [.Fr(1.0), .Fr(1.0), .Fr(1.0)]) { mut v =>
+        for i in 0..3u64 { design.action_card(mut v, t, "c${i}", cards[i].0, cards[i].1, cards[i].2, .Ask(i)) }
+    }
+}
+
+fn conversation(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme) {
+    v.spacer("top", .Fill, .Fixed(design.space.S))
+    for i in 0..s.turns.len() {
+        if s.turns[i].who is .User {
+            design.message_bubble(mut v, t, "t${i}", s.turns[i].words)
+        } else {
+            design.ai_response(mut v, t, "t${i}", s.turns[i].words, s.turns[i].status) { mut v =>
+                design.tool_action_card(mut v, t, "tool", .Terminal, "Ran the tests", "blood test kernel", "register and get             ok\nincompatible module rejected ok\ncrashed module keeps old     ok\nswap under load              ok",
+                    if s.turns[i].words.is_empty() && s.turns[i].status is .Loading { .Loading } else { .Success }, s.tool_open, .ToolOpen)
+                if s.turns[i].status is .Success {
+                    v.row("acts", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                        design.icon_button(mut v, t, "copy", "Copy", .Copy, design.IconButtonSpec { size: .S }, .Nothing)
+                        design.icon_button(mut v, t, "again", "Try again", .Refresh, design.IconButtonSpec { size: .S, gesture: .Turn, count: s.sent }, .Ask(0))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn composer(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme) {
+    design.prompt_composer(mut v, t, "composer", "Ask a question or give icode a command", s.prompt, design.PromptSpec { status: if s.busy { .Loading } else { .Idle }, sent: s.sent },
+        .Send, .Stop, |move x| .Prompt(move x),
+        |mut v| {
+            if s.attached { v.row("files", ui.Box { w: .Hug, gap: 6.0 }) { mut v => design.removable_tag(mut v, t, "f", .Document, "kernel/lib.blood", .Detach) } }
+        },
+        |mut v| {
+            design.attachment_button(mut v, t, "attach", s.clips, .Attach)
+            design.model_selector(mut v, t, "model", MODELS, s.model, s.menu is .Model, .Open(.Model)) { i => .PickModel(i) }
+            design.tool_pill(mut v, t, "options", .Settings, "Options", .Turn, 0, .Go(.Controls))
+        },
+    )
+}
+
+fn history(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme) {
+    v.row("head", ui.Box { align: .Center, h: .Fixed(40.0) }) { mut v =>
+        design.heading(mut v, t, "title", "Chat history", .Title)
+        v.space()
+        design.icon_button(mut v, t, "archive", "Archive selected", .Archive, design.IconButtonSpec { kind: .Secondary, tip: .BelowEnd, disabled: !s.any_picked() }, .ArchivePicked)
+    }
+    design.search_input(mut v, t, "search", "Search...", s.search, .ClearSearch, |move x| .Search(move x))
+    design.conversation_list(mut v, "list") { mut v =>
+        let found: u64 = 0
+        for i in 0..HISTORY.len() {
+            let (title, preview, when, people) = HISTORY[i]
+            if !s.archived[i] && (s.search.is_empty() || title.contains(s.search)) {
+                if found > 0 { design.divider(mut v, t, "d${i}") }
+                found += 1
+                let names = ["Ada Perera", "Ben Okafor", "Chitra Rao"]
+                let chat = design.Chat { title: title.clone(), preview: preview.clone(), when: when.clone(), people: [names[(i + k) % 3].clone() for k in 0..people] }
+                design.chat_history_item(mut v, t, "h${i}", chat, s.history == i, s.picked[i], .History(i), .Pick(i))
+            }
+        }
+        if found == 0 { design.text(mut v, "none", "No chats match.", .Caption, t.c.faint) }
+    }
+    design.button(mut v, t, "new", "Create new chat", design.ButtonSpec { kind: .Primary, size: .L, width: design.size.SIDE_PANEL - 2.0 * design.space.L }, .NewChat)
+}
+
+// ---- Foundations
+
+fn foundations(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme, room: f32) {
+    design.main_content(mut v, "f", 1000.0, design.space.XXL) { mut v =>
+        section(mut v, t, "type", "Type", "") { mut v =>
+            let roles: [(design.Role, str); 7] = [(.Display, "Display 42"), (.Title, "Title 20"), (.Heading, "Heading 15"), (.Body, "Body 14, for reading at length"), (.Label, "Label 13.5, for controls"), (.Caption, "Caption 12, for notes"), (.Mono, "Mono 12.5, for code")]
+            for i in 0..roles.len() { design.text(mut v, "r${i}", roles[i].1, roles[i].0, t.c.ink) }
+        }
+        section(mut v, t, "color", "Color", "Every color has a job. Both themes define all of them.") { mut v =>
+            let chips: [(str, ui.Color); 12] = [
+                ("canvas", t.c.canvas.with_alpha(1.0)), ("surface", t.c.surface), ("raised", t.c.raised), ("sunken", t.c.sunken), ("ink", t.c.ink), ("soft", t.c.soft),
+                ("faint", t.c.faint), ("primary", t.c.primary), ("accent", t.c.accent), ("ok", t.c.ok), ("warn", t.c.warn), ("danger", t.c.danger),
+            ]
+            design.grid(mut v, "chips", room, 120.0, design.space.M) { mut v =>
+                for i in 0..chips.len() {
+                    v.col("c${i}", ui.Box { gap: 6.0 }) { mut v =>
+                        let st = v.style(ui.Style { bg: .Some(chips[i].1), border: .Some(t.c.line), border_w: 1.0, radius: design.radius.M, squircle: true })
+                        v.rect("s", ui.Box { h: .Fixed(44.0), style: st })
+                        design.text(mut v, "n", chips[i].0, .Caption, t.c.soft)
+                    }
+                }
+            }
+        }
+        section(mut v, t, "materials", "Surfaces", "Glass takes its color from the light behind it. Switch the theme to see all five change together.") { mut v =>
+            let kinds: [(design.Material, str); 5] = [(.Solid, "Solid"), (.Glass, "Glass"), (.Frosted, "Frosted"), (.Raised, "Raised"), (.Sunken, "Sunken")]
+            design.grid(mut v, "g", room, 150.0, design.space.M) { mut v =>
+                for i in 0..kinds.len() {
+                    design.surface(mut v, t, "m${i}", design.SurfaceSpec { material: kinds[i].0, gap: 2.0 }) { mut v =>
+                        design.text(mut v, "n", kinds[i].1, .Label, t.c.ink)
+                        design.text(mut v, "d", "Radius 14, pad 16", .Caption, t.c.soft)
+                    }
+                }
+            }
+        }
+        section(mut v, t, "gestures", "Icon gestures", "Each plays once when something happens. Press Play to see them.") { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: design.space.XL }) { mut v =>
+                let moves: [(design.Icon, design.Gesture, str); 4] = [(.Bell, .Ring, "Ring"), (.Star, .Pop, "Pop"), (.Send, .Launch, "Launch"), (.Refresh, .Turn, "Turn")]
+                for i in 0..4u64 {
+                    v.col("g${i}", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        design.animated_icon(mut v, t, "i", moves[i].0, moves[i].1, s.rings, 28.0, t.c.ink)
+                        design.text(mut v, "n", moves[i].2, .Caption, t.c.soft)
+                    }
+                }
+                v.space()
+                design.button(mut v, t, "play", "Play", design.ButtonSpec { icon: .Some(.Play) }, .Ring)
+            }
+        }
+        section(mut v, t, "icons", "Icons", "ReIcon, outlined in the light theme and filled in the dark one.") { mut v =>
+            design.grid(mut v, "g", room, 44.0, design.space.S) { mut v =>
+                // Half of them: with the rest of the page, all 61 would pass what the GPU draws in one frame.
+                for i in 0..32u64 { v.row("i${i}", ui.Box { h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v => design.icon(mut v, t, "g", design.Icon.at(i), 22.0, t.c.ink) } }
+            }
+        }
+    }
+}
+
+// ---- Controls
+
+const STATES: [str; 8] = ["Default", "Hover", "Focus", "Pressed", "Disabled", "Loading", "Success", "Error"]
+
+fn posed(t: design.Theme, i: u64) -> design.Theme {
+    t.posed(match i { 1 => .Hover, 2 => .Focus, 3 => .Pressed, _ => .Rest })
+}
+
+fn status_of(i: u64) -> design.Status { match i { 5 => .Loading, 6 => .Success, 7 => .Error, _ => .Idle } }
+
+fn controls(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme, room: f32) {
+    let cell = std.num.max<f32>(76.0, std.num.min<f32>((room - 84.0) / 8.0 - design.space.S, 104.0))
+    design.main_content(mut v, "c", 1000.0, design.space.XXL) { mut v =>
+        section(mut v, t, "live", "Try a button", "Runs for a moment, then finishes or fails. Its width never changes.") { mut v =>
+            v.row("line", ui.Box { gap: design.space.M, align: .Center }) { mut v =>
+                design.button(mut v, t, "run", "Save changes", design.ButtonSpec { kind: .Primary, icon: .Some(.Download), status: if s.running == 0 { s.status } else { .Idle } }, .Run { which: 0, fails: false })
+                design.button(mut v, t, "fail", "Save and fail", design.ButtonSpec { status: if s.running == 1 { s.status } else { .Idle } }, .Run { which: 1, fails: true })
+                design.button(mut v, t, "ghost", "Learn more", design.ButtonSpec { kind: .Ghost, trailing: .Some(.ArrowRight) }, .Nothing)
+                design.button(mut v, t, "danger", "Delete", design.ButtonSpec { kind: .Danger, icon: .Some(.Trash) }, .Dialog(true))
+                design.icon_button(mut v, t, "star", "Favorite", .Star, design.IconButtonSpec { kind: .Secondary, count: s.rings }, .Ring)
+            }
+        }
+        section(mut v, t, "states", "Button states", "Held still so they can be compared.") { mut v =>
+            v.row("names", ui.Box { gap: design.space.S }) { mut v =>
+                v.spacer("lead", .Fixed(76.0), .Fixed(1.0))
+                for i in 0..8u64 { v.row("n${i}", ui.Box { w: .Fixed(cell) }) { mut v => design.text(mut v, "t", STATES[i], .Caption, t.c.faint) } }
+            }
+            let kinds: [(design.ButtonKind, str); 4] = [(.Primary, "Primary"), (.Secondary, "Secondary"), (.Ghost, "Ghost"), (.Danger, "Danger")]
+            for k in 0..4u64 {
+                v.row("k${k}", ui.Box { gap: design.space.S, align: .Center }) { mut v =>
+                    v.row("name", ui.Box { w: .Fixed(76.0) }) { mut v => design.text(mut v, "t", kinds[k].1, .Caption, t.c.soft) }
+                    for i in 0..8u64 {
+                        design.button(mut v, posed(t, i), "b${i}", "Save", design.ButtonSpec { kind: kinds[k].0, width: cell, disabled: i == 4, status: status_of(i) }, .Nothing)
+                    }
+                }
+            }
+        }
+        v.grid("pair", ui.Box { gap: design.space.XXL }, [.Fr(1.0), .Fr(1.0)]) { mut v =>
+            section(mut v, t, "pick", "Picking", "") { mut v =>
+                let all = s.checks[1] && s.checks[2]
+                let some = s.checks[1] || s.checks[2]
+                v.col("checks", ui.Box {}) { mut v =>
+                    design.checkbox(mut v, t, "all", "All checks", if all { .Checked } else if some { .Indeterminate } else { .Unchecked }, design.ChoiceSpec {}, .Check(0))
+                    design.checkbox(mut v, t, "types", "Types", if s.checks[1] { .Checked } else { .Unchecked }, design.ChoiceSpec {}, .Check(1))
+                    design.checkbox(mut v, t, "tests", "Tests", if s.checks[2] { .Checked } else { .Unchecked }, design.ChoiceSpec {}, .Check(2))
+                    design.checkbox(mut v, t, "off", "Not available", .Checked, design.ChoiceSpec { disabled: true }, .Nothing)
+                }
+                design.divider(mut v, t, "r1")
+                v.col("radios", ui.Box {}) { mut v =>
+                    let names = ["Ask every time", "Allow in this folder", "Always allow"]
+                    for i in 0..3u64 { design.radio(mut v, t, "r${i}", names[i], s.radio == i, design.ChoiceSpec {}, .Radio(i)) }
+                }
+                design.divider(mut v, t, "r2")
+                v.col("switches", ui.Box {}) { mut v =>
+                    design.switch(mut v, t, "s0", "Stream answers", s.switches[0], design.ChoiceSpec {}, .Switch(0))
+                    design.switch(mut v, t, "s1", "Play a sound when done", s.switches[1], design.ChoiceSpec {}, .Switch(1))
+                    design.switch(mut v, t, "s2", "Managed by your team", true, design.ChoiceSpec { disabled: true }, .Nothing)
+                }
+            }
+            section(mut v, t, "type", "Typing", "") { mut v =>
+                let bad = s.name.contains(" ")
+                design.input_group(mut v, t, "name", "Branch name", if bad { "Branch names cannot have spaces." } else { "Lowercase words joined with dashes." }, bad) { mut v =>
+                    design.text_input(mut v, t, "f", "fix/empty-input", s.name, design.FieldSpec { icon: .Some(.Branch), status: if bad { .Error } else { .Idle } }, |move x| .Name(move x))
+                }
+                design.search_input(mut v, t, "search", "Search files", s.search, .ClearSearch, |move x| .Search(move x))
+                design.select(mut v, t, "select", "Accent", ["Cobalt", "Spruce", "Clay"], .Some(s.accent), s.menu is .Theme, design.SelectSpec { icon: .Some(.Palette) }, .Open(.Theme)) { i => .PickTheme(i) }
+                design.text_area(mut v, t, "area", "Instructions", s.draft, design.AreaSpec { width: std.num.max<f32>((room - design.space.XXL) * 0.5, 200.0), rows: 3 }, |move e| .Edit(move e))
+                v.row("level", ui.Box { align: .Center, gap: design.space.M }) { mut v =>
+                    design.slider(mut v, t, "s", "Creativity", s.level, design.SliderSpec { width: 200.0 }) { x => .Slide(x) }
+                    design.text(mut v, "n", "${(s.level * 100.0 + 0.5).to_u64()}%", .Label, t.c.soft)
+                }
+            }
+        }
+        section(mut v, t, "fields", "Field states", "") { mut v =>
+            design.grid(mut v, "g", room, 200.0, design.space.M) { mut v =>
+                for i in 0..8u64 {
+                    if i != 3 {
+                        v.col("f${i}", ui.Box { gap: 6.0 }) { mut v =>
+                            design.text(mut v, "n", STATES[i], .Caption, t.c.faint)
+                            design.text_input(mut v, posed(t, i), "f", "Name", "parser.blood", design.FieldSpec { icon: .Some(.Document), disabled: i == 4, status: status_of(i) }, |move _x| .Nothing)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Navigation
+
+fn navigation(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme, room: f32) {
+    design.main_content(mut v, "n", 1000.0, design.space.XXL) { mut v =>
+        section(mut v, t, "tabs", "Tabs", "The indicator travels to the tab you pick.") { mut v =>
+            design.tabs(mut v, t, "seg", ["Chat", "Files", "Changes"], s.tab, .Segmented) { i => .Tab(i) }
+            design.tabs(mut v, t, "line", ["Overview", "Activity", "Settings"], s.section, .Underline) { i => .Section(i) }
+            design.tab_panel(mut v, "panel", s.section, design.space.S, .Hug) { mut v =>
+                let words = ["Three packages changed since yesterday.", "Nothing has run in the last hour.", "This project uses the defaults."]
+                design.text(mut v, "t", words[s.section], .Body, t.c.soft)
+            }
+        }
+        section(mut v, t, "crumbs", "Breadcrumbs and menus", "Right-click anywhere in this card for a context menu.") { mut v =>
+            let parts = ["icode", "pkg", "kernel"]
+            design.breadcrumbs(mut v, t, "b", parts[0..s.crumb + 1]) { i => .Crumb(i) }
+            design.navigation_menu(mut v, t, "nav", [design.NavItem { label: "Home", icon: .Home }, design.NavItem { label: "Library", icon: .Book }, design.NavItem { label: "Inbox", icon: .Inbox }], s.nav) { i => .Nav(i) }
+            v.col("drop", ui.Box { w: .Hug }) { mut v =>
+                design.button(mut v, t, "b", "Actions", design.ButtonSpec { trailing: .Some(.ChevronDown) }, .Open(.Actions))
+                design.dropdown_menu(mut v, t, "menu", s.menu is .Actions, .Below, 230.0, menu_items()) { i => .PickAction(i) }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: .Right, .. } => .Send(.Open(.Right { x: e.rect.x + e.x, y: e.rect.y + e.y }))
+                _ => .Pass
+            }
+        }
+        section(mut v, t, "split", "Split panel", "Drag the handle, or focus it and use the arrow keys.") { mut v =>
+            design.split_panel(mut v, t, "sp", s.split, .Fixed(150.0), |m| .Split(m),
+                |mut v| design.surface(mut v, t, "a", design.SurfaceSpec { material: .Solid, h: .Fill }) { mut v => design.text(mut v, "t", "Files", .Label, t.c.ink) },
+                |mut v| design.surface(mut v, t, "b", design.SurfaceSpec { material: .Solid, h: .Fill }) { mut v => design.text(mut v, "t", "Editor", .Label, t.c.ink) },
+            )
+        }
+    }
+}
+
+// ---- Feedback
+
+fn feedback(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme, room: f32) {
+    design.main_content(mut v, "f", 1000.0, design.space.XXL) { mut v =>
+        if s.notice { design.notification(mut v, t, "notice", "A newer toolchain is available", "0.0.26 fixes two problems this project runs into.", .Accent, .Notice(false)) }
+        section(mut v, t, "over", "Dialogs and toasts", "") { mut v =>
+            v.row("line", ui.Box { gap: design.space.S }) { mut v =>
+                design.button(mut v, t, "dialog", "Open dialog", design.ButtonSpec { kind: .Primary }, .Dialog(true))
+                design.button(mut v, t, "ok", "Success", design.ButtonSpec { icon: .Some(.CheckCircle) }, .Toast(.Success))
+                design.button(mut v, t, "warn", "Warning", design.ButtonSpec { icon: .Some(.Warning) }, .Toast(.Warning))
+                design.button(mut v, t, "err", "Error", design.ButtonSpec { icon: .Some(.Alert) }, .Toast(.Error))
+                if !s.notice { design.button(mut v, t, "again", "Show notice", design.ButtonSpec { kind: .Ghost }, .Notice(true)) }
+            }
+        }
+        v.grid("pair", ui.Box { gap: design.space.XXL }, [.Fr(1.0), .Fr(1.0)]) { mut v =>
+            section(mut v, t, "wait", "Waiting", "") { mut v =>
+                design.loading_indicator(mut v, t, "spin", "Indexing files")
+                v.row("bar", ui.Box { align: .Center, gap: design.space.M }) { mut v =>
+                    design.progress_bar(mut v, t, "p", "Upload", s.progress, 200.0, if s.progress >= 1.0 { .Ok } else { .Accent })
+                    design.text(mut v, "n", "${(s.progress * 100.0 + 0.5).to_u64()}%", .Caption, t.c.soft)
+                }
+                v.row("set", ui.Box { gap: design.space.S }) { mut v =>
+                    design.button(mut v, t, "less", "Start over", design.ButtonSpec { size: .S }, .Progress(0.0))
+                    design.button(mut v, t, "more", "Move on", design.ButtonSpec { size: .S }, .Progress(std.num.min<f32>(s.progress + 0.25, 1.0)))
+                }
+                v.col("bones", ui.Box { gap: design.space.S }) { mut v =>
+                    design.skeleton(mut v, t, "a", 220.0, 10.0)
+                    design.skeleton(mut v, t, "b", 260.0, 10.0)
+                    design.skeleton(mut v, t, "c", 150.0, 10.0)
+                }
+            }
+            section(mut v, t, "none", "Nothing here", "") { mut v =>
+                design.empty_state(mut v, t, "e", .Inbox, "No runs yet", "Runs show up here once you start one.") { mut v =>
+                    design.button(mut v, t, "go", "Start a run", design.ButtonSpec { icon: .Some(.Play), status: if s.running == 2 { s.status } else { .Idle } }, .Run { which: 2, fails: false })
+                }
+            }
+        }
+    }
+}
+
+// ---- Data
+
+fn data(mut v: ui.View<showcase.Msg>, s: showcase.App, t: design.Theme, room: f32) {
+    design.main_content(mut v, "d", 1000.0, design.space.XXL) { mut v =>
+        v.grid("stats", ui.Box { gap: design.space.M }, [.Fr(1.0), .Fr(1.0), .Fr(1.0)]) { mut v =>
+            let more = s.counted
+            design.stat_card(mut v, t, "a", "Tests passing", if more { 1284.0 } else { 1190.0 }, "of 1,290", if more { "94 more than last week" } else { "Same as last week" }, if more { .Ok } else { .Neutral })
+            design.stat_card(mut v, t, "b", "Build time", if more { 44.0 } else { 61.0 }, "seconds", if more { "17 seconds faster" } else { "Before the cache" }, if more { .Ok } else { .Neutral })
+            design.stat_card(mut v, t, "c", "Open issues", if more { 23.0 } else { 15.0 }, "", if more { "8 more than last week" } else { "Same as last week" }, if more { .Danger } else { .Neutral })
+        }
+        section(mut v, t, "people", "People and labels", "") { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: design.space.M }) { mut v =>
+                design.avatar_group(mut v, t, "who", ["Tenuka Silva", "Ada Perera", "Ben Okafor", "Chitra Rao", "Dev Anand"], 3, 32.0)
+                design.badge(mut v, t, "b1", "12", .Accent)
+                design.badge(mut v, t, "b2", "Passing", .Ok)
+                design.badge(mut v, t, "b3", "Failing", .Danger)
+                design.tag(mut v, t, "t1", "kernel", .Accent)
+                design.tag(mut v, t, "t2", "needs review", .Warn)
+                if s.tagged { design.removable_tag(mut v, t, "t3", .Folder, "pkg/ports", .Untag) }
+                v.space()
+                design.button(mut v, t, "count", "Change the figures", design.ButtonSpec { size: .S, icon: .Some(.Refresh) }, .Recount)
+            }
+        }
+        design.list(mut v, t, "list") { mut v =>
+            let rows: [(design.Icon, str, str, str); 3] = [(.Folder, "pkg/kernel", "Registry and hot swap", "2 changes"), (.Code, "pkg/protocol", "Types shared on the wire", ""), (.Lock, "modules/secrets", "Kept in the system keychain", "1 change")]
+            for i in 0..3u64 { design.list_item(mut v, t, "r${i}", rows[i].0, rows[i].1, rows[i].2, rows[i].3, s.item == i, .Item(i)) }
+        }
+        let tracks: [ui.GridTrack; 3] = [.Fr(2.0), .Fr(1.0), .Fixed(90.0)]
+        design.table(mut v, t, "table", tracks, ["Run", "Branch", "Took"]) { mut v =>
+            let rows: [[str; 3]; 4] = [["Check and test", "main", "44 s"], ["Check and test", "fix/empty-input", "46 s"], ["Release", "main", "3 min"], ["Nightly", "main", "12 min"]]
+            for i in 0..4u64 { design.data_row(mut v, t, "r${i}", tracks, rows[i], s.row == i, .Row(i)) }
+        }
+    }
+}

@@ -1,0 +1,62 @@
+/// Panels that hang off a control without moving anything around it.
+namespace design
+
+/// Where a floating panel goes, and which edge of its anchor it lines up with.
+@derive(Copy, Eq, Show)
+pub enum Side { Below, BelowEnd, BelowCenter, Above, AboveEnd, AboveCenter }
+
+/// A zero-height slot for a panel as wide as its anchor. Declare it after the anchor for the
+/// `Below` sides and before it for the `Above` ones, in the same column. `amount` from 0 to 1 is
+/// how far in the panel is: it fades, grows and slides out from the anchor.
+///
+/// Nothing is drawn at 0. Unless `live`, the panel lets clicks through, so one on its way out
+/// cannot catch them.
+@inline
+pub fn float<Msg>(mut v: ui.View<Msg>, key: str, side: design.Side, amount: f32, live: bool, look: ui.Style, box: ui.Box, body: |mut ui.View<Msg>| -> ()) {
+    if !visible(amount) { return }
+    let above = side is .Above | .AboveEnd | .AboveCenter
+    let across: ui.Justify = match side { .Below | .Above => .Start, .BelowEnd | .AboveEnd => .End, _ => .Center }
+    let gap = space.XS + tempo.SLIDE * (ui.clamp01(amount) - 0.5)
+    let away = if above { ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: gap + space.XS } } else { ui.Insets { left: 0.0, top: gap + space.XS, right: 0.0, bottom: 0.0 } }
+    v.col(key, ui.Box { h: .Fixed(0.0), justify: if above { .End } else { .Start } }) { mut v =>
+        v.row("line", ui.Box { justify: across, pad: away }) { mut v =>
+            let st = v.style(ui.Style {
+                overlay: true, blocks_input: live
+                opacity: ui.clamp01(amount)
+                scale: tempo.ENTER_SCALE + (1.0 - tempo.ENTER_SCALE) * amount
+                anchor_x: match across { .Start => 0.0, .End => 1.0, _ => 0.5 }
+                anchor_y: if above { 1.0 } else { 0.0 }
+                ..look
+            })
+            v.col("panel", ui.Box { style: st, ..box }) { mut v => body(mut v) }
+        }
+    }
+}
+
+/// Names the thing in `body` when the pointer rests on it, after a short wait. The words are for
+/// sighted users only: the control already carries its own label.
+@inline
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, words: str, side: design.Side, body: |mut ui.View<Msg>| -> ()) {
+    let amount = tip_amount(mut v, t, key)
+    let above = side is .Above | .AboveEnd | .AboveCenter
+    v.col(key, ui.Box { w: .Hug }) { mut v =>
+        if above { tip(mut v, t, words, side, amount) }
+        body(mut v)
+        if !above { tip(mut v, t, words, side, amount) }
+    }
+}
+
+/// How far in the tooltip of `key` is. The first part of the spring is the wait; only its end shows.
+fn tip_amount<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str) -> f32 {
+    let id = v.scope_id().child(key)
+    let over = v.hover_within(id) && t.env.pressed.is_none()
+    ui.clamp01((on_off(mut v, "${key}~tip", over, tempo.HINT) - 0.9) * 10.0)
+}
+
+fn tip<Msg>(mut v: ui.View<Msg>, t: design.Theme, words: str, side: design.Side, amount: f32) {
+    let look = ui.Style { bg: .Some(t.c.ink), radius: radius.S, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: t.c.shadow }
+    float(mut v, "tip", side, amount, false, look, ui.Box { w: .Hug, pad: ui.Insets.xy(space.S, 5.0) }) { mut v =>
+        text(mut v, "words", words, .Caption, t.c.canvas)
+        v.decorative()
+    }
+}

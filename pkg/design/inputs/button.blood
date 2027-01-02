@@ -1,0 +1,151 @@
+/// Buttons, with and without words.
+namespace design
+
+@derive(Copy, Eq, Show)
+pub enum ButtonKind {
+    /// The one strongest action in view: ink, with light caught just inside its edge.
+    Primary
+    /// Everything else worth a border.
+    Secondary
+    /// Actions inside something that already has an edge.
+    Ghost
+    /// Deleting and other things that cannot be taken back.
+    Danger
+}
+
+@derive(Copy, Eq, Show)
+pub enum ControlSize { S, M, L }
+
+pub fn ControlSize.height(s: design.ControlSize) -> f32 {
+    match s { .S => size.CONTROL_S, .M => size.CONTROL_M, .L => size.CONTROL_L }
+}
+
+pub fn ControlSize.icon(s: design.ControlSize) -> f32 {
+    match s { .S => size.ICON_S, .M => size.ICON_M, .L => size.ICON_L }
+}
+
+pub fn ControlSize.radius(s: design.ControlSize) -> f32 {
+    match s { .S => radius.S + 1.0, .M => radius.M, .L => radius.L }
+}
+
+@derive(Copy)
+pub struct ButtonSpec {
+    pub kind: design.ButtonKind = .Secondary
+    pub size: design.ControlSize = .M
+    pub icon: Option<design.Icon> = .None
+    pub trailing: Option<design.Icon> = .None
+    /// `Loading` shows a spinner and ignores clicks; `Success` and `Error` show how it went until
+    /// the app sets `Idle` again. The button keeps its width through all of them.
+    pub status: design.Status = .Idle
+    pub disabled: bool = false
+    /// A width of its own; 0 hugs the label.
+    pub width: f32 = 0.0
+}
+
+@derive(Copy)
+struct ButtonInk { bg: ui.Color, fg: ui.Color, border: ui.Color }
+
+fn button_ink(t: design.Theme, kind: design.ButtonKind) -> design.ButtonInk {
+    match kind {
+        .Primary => design.ButtonInk { bg: t.c.primary, fg: t.c.on_primary, border: ui.Color.clear() }
+        .Secondary => design.ButtonInk { bg: t.c.raised, fg: t.c.ink, border: t.c.line }
+        .Ghost => design.ButtonInk { bg: ui.Color.clear(), fg: t.c.ink, border: ui.Color.clear() }
+        .Danger => design.ButtonInk { bg: t.c.danger_fill, fg: t.c.on_fill, border: ui.Color.clear() }
+    }
+}
+
+/// On a strong fill the usual veil would barely show, or go the wrong way: mix toward the text.
+fn hover_fill(ink: design.ButtonInk, kind: design.ButtonKind, f: design.Feel) -> ui.Color {
+    if kind is .Primary | .Danger { mix(ink.bg, ink.fg, 0.12 * f.hover + 0.10 * f.press) } else { ink.bg }
+}
+
+fn button_look(ink: design.ButtonInk, t: design.Theme, m: design.StatusMix, s: design.ControlSize, lifted: bool) -> ui.Style {
+    ui.Style {
+        bg: .Some(mix(mix(ink.bg, t.c.ok_fill, m.ok), t.c.danger_fill, m.bad))
+        border: .Some(ink.border.scale_alpha((1.0 - m.cover()) * t.dark))
+        border_w: size.HAIRLINE
+        radius: t.c.corner(s.height())
+        shadow_blur: if lifted { 12.0 } else { 0.0 }, shadow_dy: if lifted { 2.0 } else { 0.0 }, shadow_alpha: if lifted { t.c.shadow * 0.8 } else { 0.0 }
+    }
+}
+
+/// A button that sends `msg`.
+pub fn button<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, spec: design.ButtonSpec, move msg: Msg) {
+    let m = status_mix(mut v, key, spec.status)
+    let f = feel(mut v, t, key, !spec.disabled && !(spec.status is .Loading))
+    let ink = button_ink(t, spec.kind)
+    let h = spec.size.height()
+    let glyph = spec.size.icon()
+    let fixed = spec.width > 0.0
+    let face = 1.0 - m.cover()
+    let fill = design.ButtonInk { bg: hover_fill(ink, spec.kind, f), ..ink }
+    let press = design.PressSpec {
+        w: if fixed { .Fixed(spec.width) } else { .Hug }, h: .Fixed(h), pad: ui.Insets.zero()
+        look: button_look(fill, t, m, spec.size, !(spec.kind is .Ghost) && !spec.disabled)
+        disabled: spec.disabled
+        // A second click must not start the work twice.
+        inert: spec.status is .Loading
+    }
+    let lit = spec.kind is .Primary && !(spec.status is .Success | .Error)
+    let rim = ui.GlassRim { width: 0.5, glow_spread: 9.0, glow: 0.10 * (1.0 - t.dark), sheen: 0.2, corner: 0.2 }
+    let look = if lit { ui.Style { glass: .Surface, glass_rim: .Some(rim), border: .Some(ui.Color.from_rgb(0xffffffu32, 0.10)), ..press.look } } else { press.look }
+    pressable(mut v, t, key, label, design.PressSpec { look, ..press }, move msg) { mut v, move _f =>
+        v.stack("in", ui.Box { w: if fixed { .Fill } else { .Hug }, h: .Fill }) { mut v =>
+            let side: f32 = match spec.size { .S => space.M - 2.0, .M => space.L - 1.0, .L => space.L + 4.0 }
+            let st = v.style(ui.Style { opacity: face, scale: 0.9 + 0.1 * face })
+            v.row("face", ui.Box { w: if fixed { .Fill } else { .Hug }, h: .Fill, gap: space.S - 1.0, align: .Center, justify: .Center, pad: ui.Insets.xy(side, 0.0), style: st }) { mut v =>
+                if spec.icon is .Some(i) { icon_posed(mut v, t, "icon", i, glyph, ink.fg, design.IconPose { scale: 1.0 + 0.08 * f.hover - 0.1 * f.press }) }
+                text(mut v, "label", label, if spec.size is .S { .Caption } else { .Label }, ink.fg)
+                v.decorative()
+                if spec.trailing is .Some(i) { icon_posed(mut v, t, "trailing", i, glyph, ink.fg, design.IconPose { dx: 2.0 * f.hover }) }
+            }
+            if visible(m.cover()) {
+                v.row("status", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    status_glyph(mut v, t, "glyph", m, glyph, ink.fg, t.c.on_fill, t.c.on_fill)
+                }
+            }
+        }
+    }
+    match spec.status {
+        .Idle => {}
+        .Loading => v.describe(ui.DISABLED, "Working")
+        .Success => v.describe(0u8, "Done")
+        .Error => v.describe(0u8, "Failed")
+    }
+}
+
+@derive(Copy)
+pub struct IconButtonSpec {
+    pub kind: design.ButtonKind = .Ghost
+    pub size: design.ControlSize = .M
+    /// On, for a button that stays down, such as the one that shows a panel.
+    pub active: bool = false
+    pub disabled: bool = false
+    /// Plays once each time `count` goes up.
+    pub gesture: design.Gesture = .Pop
+    pub count: u64 = 0
+    pub tip: design.Side = .BelowCenter
+}
+
+/// A square button with an icon. `label` is read aloud and shown as a tooltip.
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, t: design.Theme, key: str, label: str, which: design.Icon, spec: design.IconButtonSpec, move msg: Msg) {
+    let amount = tip_amount(mut v, t, key)
+    let above = spec.tip is .Above | .AboveEnd | .AboveCenter
+    let g = v.open_col(key, ui.Box { w: .Hug })
+    if above { tip(mut v, t, label, spec.tip, amount) }
+    let on = on_off(mut v, "on", spec.active, tempo.STATE)
+    let left = pulse(mut v, "g", spec.count, tempo.EMPHASIS)
+    let f = feel(mut v, t, "hit", !spec.disabled)
+    let ink = button_ink(t, spec.kind)
+    let side = spec.size.height()
+    let fill = design.ButtonInk { bg: mix(hover_fill(ink, spec.kind, f), t.c.accent_wash, on), ..ink }
+    let none = design.StatusMix { busy: 0.0, ok: 0.0, bad: 0.0 }
+    let press = design.PressSpec { w: .Fixed(side), h: .Fixed(side), pad: ui.Insets.zero(), justify: .Center, look: button_look(fill, t, none, spec.size, false), disabled: spec.disabled }
+    pressable(mut v, t, "hit", label, press, move msg) { mut v, move f =>
+        let g = spec.gesture.pose(left, spec.size.icon())
+        icon_posed(mut v, t, "icon", which, spec.size.icon(), mix(mix(ink.fg, t.c.soft, if spec.kind is .Ghost { 1.0 - f.hover } else { 0.0 }), t.c.accent, on), design.IconPose { scale: g.scale * (1.0 + 0.08 * f.hover - 0.1 * f.press), ..g })
+    }
+    if spec.active { v.describe(ui.SELECTED, "") }
+    if !above { tip(mut v, t, label, spec.tip, amount) }
+    v.end(move g)
+}
